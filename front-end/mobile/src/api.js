@@ -72,6 +72,7 @@ export const api = {
     return request(`/api/inspections/${id}/size/${axle}`, { method: "POST", body: form });
   },
   reanalyzeSize: (id, axle) => request(`/api/inspections/${id}/size/${axle}/analyze`, { method: "POST" }),
+  reanalyzeTread: (id, position) => request(`/api/inspections/${id}/tyres/${position}/analyze-tread`, { method: "POST" }),
   deleteSize: (id, axle) => request(`/api/inspections/${id}/size/${axle}`, { method: "DELETE" }),
   uploadVideo: (id, video) => {
     const form = new FormData();

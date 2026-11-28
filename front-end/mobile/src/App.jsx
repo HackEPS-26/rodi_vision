@@ -30,7 +30,14 @@ function mergeInspection(prev, fresh) {
   const tyres = { ...fresh.tyres };
   for (const [pos, old] of Object.entries(prev.tyres || {})) {
     const t = { ...(tyres[pos] || {}) };
-    if (!t.tread_photo && old.tread_photo) t.tread_photo = old.tread_photo;
+    if (!t.tread_photo && old.tread_photo) {
+      t.tread_photo = old.tread_photo;
+      t.tread_status = old.tread_status;
+    } else if (t.tread_photo === old.tread_photo && t.tread_status === "analyzing" && old.tread_status && old.tread_status !== "analyzing") {
+      t.tread_status = old.tread_status;
+      t.tread_mm = old.tread_mm;
+      t.status = old.status;
+    }
     tyres[pos] = t;
   }
   const sizes = { ...(fresh.sizes || {}) };
@@ -101,7 +108,7 @@ export default function App() {
   const analyzing =
     !!inspection &&
     (Object.values(inspection.sizes || {}).some((e) => e.status === "analyzing") ||
-      Object.values(inspection.tyres).some((t) => t.sidewall_status === "analyzing"));
+      Object.values(inspection.tyres).some((t) => t.sidewall_status === "analyzing" || t.tread_status === "analyzing"));
   useEffect(() => {
     if (!analyzing || !inspection) return;
     const id = inspection.id;
@@ -585,16 +592,23 @@ function SizeResult({ entry, onRetry }) {
   if (!entry || entry.status === "analyzing") return null;
   const sw = entry.sidewall;
   if (entry.status === "done" && sw && sw.valid) {
+    const details = [
+      sw.load_kg ? `${sw.load_kg} kg` : null,
+      sw.speed_kmh ? `${sw.speed_kmh} km/h` : null,
+      sw.dot_year ? `fabricado ${sw.dot_week}/${sw.dot_year} (${sw.age_years} años)` : null,
+    ].filter(Boolean);
     return (
       <div className="result">
         <b>
-          {sw.width_mm}/{sw.aspect_pct} R{sw.rim_in} {sw.load_index}
-          {sw.speed_symbol}
+          {sw.width_mm}/{sw.aspect_pct} R{sw.rim_in} {sw.load_index ?? ""}
+          {sw.speed_symbol ?? ""}
         </b>
-        <span>
-          {sw.load_kg} kg · {sw.speed_kmh} km/h
-          {sw.dot_year ? ` · fabricado ${sw.dot_week}/${sw.dot_year} (${sw.age_years} años)` : " · DOT no leído"}
-        </span>
+        {details.length > 0 && <span>{details.join(" · ")}</span>}
+        {sw.missing?.length > 0 && (
+          <span className="warn">
+            ⚠ No detectado (añadir manualmente): {sw.missing.join(", ")}
+          </span>
+        )}
       </div>
     );
   }
@@ -632,7 +646,7 @@ function SizesStep({ inspection, onUpdate, onNext }) {
     setError("");
     try {
       const fresh = await api.reanalyzeSize(inspection.id, axle);
-      onUpdate((prev) => mergeInspection(prev, fresh));
+      onUpdate(fresh);
     } catch (e) {
       setError(e.message);
     }
@@ -688,12 +702,43 @@ function SizesStep({ inspection, onUpdate, onNext }) {
 
 // ---------------------------------------------------------------- Paso 2: desgaste
 
+function TreadResult({ tyre, onRetry }) {
+  if (!tyre || tyre.tread_status === "analyzing") return null;
+  if (tyre.tread_mm && tyre.status) {
+    const st = STATUS[tyre.status] || { label: tyre.status, cls: "" };
+    return (
+      <div className="result">
+        <b>
+          Int {mm(tyre.tread_mm.inner)} · Cen {mm(tyre.tread_mm.center)} · Ext {mm(tyre.tread_mm.outer)} mm
+          {" "}
+          <span className={`pill ${st.cls}`}>{st.label}</span>
+        </b>
+        {tyre.tread_reference && (
+          <span>Referencia: {tyre.tread_reference}</span>
+        )}
+      </div>
+    );
+  }
+  if (tyre.tread_status === "error" || (tyre.tread_photo && !tyre.tread_mm)) {
+    return (
+      <div className="result bad">
+        <span>⚠ {tyre.tread_error || "Pendiente de medir el desgaste"}</span>
+        <button type="button" className="btn ghost small-btn" onClick={onRetry}>
+          Volver a medir
+        </button>
+      </div>
+    );
+  }
+  return null;
+}
+
 function WearStep({ inspection, onUpdate, onNext, onBack }) {
   const [uploading, setUploading] = useState({});
   const [error, setError] = useState("");
   const done = POSITIONS.filter((p) => tyreDone(inspection.tyres[p.id])).length;
   const sizes = Object.values(inspection.sizes || {});
   const reading = sizes.some((e) => e.status === "analyzing");
+  const measuring = POSITIONS.some((p) => inspection.tyres[p.id]?.tread_status === "analyzing");
   const sizeError = sizes.some((e) => e.status === "error");
 
   async function upload(position, file) {
@@ -709,6 +754,16 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
     }
   }
 
+  async function retryTread(position) {
+    setError("");
+    try {
+      const fresh = await api.reanalyzeTread(inspection.id, position);
+      onUpdate(fresh);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
   return (
     <div className="stack">
       <Steps current={2} />
@@ -716,7 +771,11 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
       <p className="muted">
         Una foto de la banda de rodadura de cada rueda. {done} de 4 hechas.
       </p>
-      {reading && <p className="info">⏳ Leyendo la medida en segundo plano…</p>}
+      {(reading || measuring) && (
+        <p className="info">
+          ⏳ {measuring ? "Midiendo profundidad del dibujo…" : "Leyendo la medida en segundo plano…"}
+        </p>
+      )}
       {sizeError && (
         <p className="warn">
           ⚠ No se ha podido leer la medida.{" "}
@@ -725,18 +784,23 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
           </button>
         </p>
       )}
-      {POSITIONS.map((p) => (
-        <PhotoSlot
-          key={p.id}
-          id={`tread-${p.id}`}
-          label={`${p.short} · ${p.label}`}
-          hint="De frente al dibujo, con buena luz"
-          url={inspection.tyres[p.id]?.tread_photo}
-          busy={!!uploading[p.id]}
-          busyText="Subiendo…"
-          onFile={(f) => upload(p.id, f)}
-        />
-      ))}
+      {POSITIONS.map((p) => {
+        const tyre = inspection.tyres[p.id];
+        return (
+          <div key={p.id} className="stack-tight">
+            <PhotoSlot
+              id={`tread-${p.id}`}
+              label={`${p.short} · ${p.label}`}
+              hint="De frente al dibujo (con moneda de 1 € o buena luz)"
+              url={tyre?.tread_photo}
+              busy={!!uploading[p.id] || tyre?.tread_status === "analyzing"}
+              busyText={uploading[p.id] ? "Subiendo…" : "Midiendo con IA…"}
+              onFile={(f) => upload(p.id, f)}
+            />
+            <TreadResult tyre={tyre} onRetry={() => retryTread(p.id)} />
+          </div>
+        );
+      })}
       {error && <p className="error">{error}</p>}
       <button className="btn primary" onClick={onNext} disabled={Object.values(uploading).some(Boolean)}>
         {done === 4 ? "Siguiente: vuelta de 360°" : "Saltar a la vuelta de 360°"}

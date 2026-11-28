@@ -27,8 +27,8 @@ SPEED_KMH = {
 
 SIZE_RE = re.compile(
     r"(?P<prefix>P|LT)?\s*(?P<width>\d{3})\s*/\s*(?P<aspect>\d{2})\s*"
-    r"(?P<construction>ZR|R|D|B)\s*(?P<rim>\d{2})\s*(?P<commercial>C)?\s*"
-    r"(?P<load>\d{2,3})(?:\s*/\s*(?P<load2>\d{2,3}))?\s*\(?(?P<speed>[A-Z])\)?",
+    r"(?P<construction>ZR|R|D|B)\s*(?P<rim>\d{2})\s*(?P<commercial>C)?"
+    r"(?:\s*(?P<load>\d{2,3})(?:\s*/\s*(?P<load2>\d{2,3}))?\s*\(?(?P<speed>[A-Z])\)?)?",
     re.IGNORECASE,
 )
 DOT_RE = re.compile(r"DOT[\sA-Z0-9]*?(?P<date>\d{4})\b", re.IGNORECASE)
@@ -47,11 +47,13 @@ def parse_tyre_code(text: str, today: Optional[date] = None) -> dict:
     result = {"raw": raw, "valid": False, "errors": []}
 
     m = SIZE_RE.search(up)
+    missing = []
     if not m:
-        result["errors"].append("No se encuentra la medida (p. ej. 205/55 R16 91V)")
+        result["errors"].append("No se encuentra la medida (p. ej. 205/55 R16 91V). Haz una foto más clara del flanco.")
     else:
         width, aspect, rim = int(m["width"]), int(m["aspect"]), int(m["rim"])
-        load, speed = int(m["load"]), m["speed"].upper()
+        load = int(m["load"]) if m["load"] else None
+        speed = m["speed"].upper() if m["speed"] else None
         construction = m["construction"].upper()
         result.update({
             "prefix": (m["prefix"] or "").upper() or None,
@@ -62,10 +64,10 @@ def parse_tyre_code(text: str, today: Optional[date] = None) -> dict:
             "rim_in": rim,
             "commercial": bool(m["commercial"]),
             "load_index": load,
-            "load_kg": LOAD_INDEX_KG.get(load),
+            "load_kg": LOAD_INDEX_KG.get(load) if load is not None else None,
             "load_index_2": int(m["load2"]) if m["load2"] else None,
             "speed_symbol": speed,
-            "speed_kmh": SPEED_KMH.get(speed),
+            "speed_kmh": SPEED_KMH.get(speed) if speed is not None else None,
         })
         if width % 5 != 0 or not 125 <= width <= 355:
             result["errors"].append(f"Ancho improbable: {width}")
@@ -73,9 +75,13 @@ def parse_tyre_code(text: str, today: Optional[date] = None) -> dict:
             result["errors"].append(f"Perfil improbable: {aspect}")
         if not 10 <= rim <= 24:
             result["errors"].append(f"Llanta improbable: {rim}")
-        if load not in LOAD_INDEX_KG:
+        if load is None:
+            missing.append("índice de carga")
+        elif load not in LOAD_INDEX_KG:
             result["errors"].append(f"Índice de carga desconocido: {load}")
-        if speed not in SPEED_KMH:
+        if speed is None:
+            missing.append("símbolo de velocidad")
+        elif speed not in SPEED_KMH:
             result["errors"].append(f"Símbolo de velocidad desconocido: {speed}")
 
     d = DOT_RE.search(up)
@@ -89,7 +95,10 @@ def parse_tyre_code(text: str, today: Optional[date] = None) -> dict:
         else:
             age = today.year - year - (1 if today.isocalendar()[1] < week else 0)
             result.update({"dot_week": week, "dot_year": year, "age_years": max(age, 0)})
+    elif m:
+        missing.append("código DOT (fecha)")
 
+    result["missing"] = missing
     result["flags"] = [name for name, pat in FLAGS.items() if re.search(pat, up)]
     result["valid"] = m is not None and not result["errors"]
     return result

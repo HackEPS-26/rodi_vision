@@ -345,9 +345,13 @@ def upload_tyre(
             tyre.pop("sidewall_error", None)
             background.add_task(sidewall_job, inspection_id, position, tyre["sidewall_photo"])
         if tread:
-            # La foto se guarda. La profundidad (N3) se medirá con la plantilla de referencia,
-            # no con IA (decisión del equipo): de momento queda pendiente.
             tyre["tread_photo"] = store_file(inspection_id, tread, f"{position}_tread")
+            tyre["tread_status"] = "analyzing"
+            tyre.pop("tread_mm", None)
+            tyre.pop("tread_error", None)
+            tyre.pop("tread_reference", None)
+            tyre.pop("tread_notes", None)
+            background.add_task(tread_job, inspection_id, position, tyre["tread_photo"])
 
         # Entrada manual: solo para pruebas y para el script de corrección (la app no la usa)
         if code:
@@ -358,6 +362,8 @@ def upload_tyre(
         if zones:
             tyre["tread_mm"] = {**tyre.get("tread_mm", {}), **zones}
             tyre["tread_source"] = "manual"
+            tyre["tread_status"] = "done"
+            tyre.pop("tread_error", None)
 
         update_status(tyre)
         insp["tyres"][position] = tyre
@@ -401,6 +407,56 @@ def sidewall_job(inspection_id: str, position: str, photo_url: str) -> None:
 def update_status(tyre: dict) -> None:
     mm = [v for v in (tyre.get("tread_mm") or {}).values() if v is not None]
     tyre["status"] = tread_status(min(mm)) if mm else None
+
+
+def tread_job(inspection_id: str, position: str, photo_url: str) -> None:
+    """Estima la profundidad del dibujo (N3) con IA fuera del cerrojo y actualiza el semáforo."""
+    try:
+        result, error = ai_vision.estimate_tread(photo_path(photo_url)), None
+    except ai_vision.VisionError as e:
+        result, error = None, str(e)
+    except Exception as e:
+        result, error = None, f"Error inesperado al medir la banda: {e}"
+    with LOCK:
+        try:
+            insp = load(inspection_id)
+        except HTTPException:
+            return
+        tyre = insp["tyres"].get(position) or {}
+        if tyre.get("tread_photo") != photo_url:
+            return
+        if result is not None:
+            tyre["tread_mm"] = result["mm"]
+            tyre["tread_source"] = result.get("source", "ia_estimate")
+            if result.get("reference"):
+                tyre["tread_reference"] = result["reference"]
+            if result.get("notes"):
+                tyre["tread_notes"] = result["notes"]
+        if error:
+            tyre["tread_error"] = error
+        else:
+            tyre.pop("tread_error", None)
+        tyre["tread_status"] = "error" if error else "done"
+        update_status(tyre)
+        insp["tyres"][position] = tyre
+        save(insp)
+
+
+@app.post("/api/inspections/{inspection_id}/tyres/{position}/analyze-tread")
+def reanalyze_tread(inspection_id: str, position: str, background: BackgroundTasks):
+    """Vuelve a medir la profundidad de una foto de banda ya subida (en segundo plano)."""
+    if position not in POSITIONS:
+        raise HTTPException(400, f"Posición no válida. Usa una de: {', '.join(POSITIONS)}")
+    with LOCK:
+        insp = load(inspection_id)
+        tyre = insp["tyres"].get(position)
+        if not tyre or not tyre.get("tread_photo"):
+            raise HTTPException(404, "Esta rueda no tiene foto de la banda")
+        tyre["tread_status"] = "analyzing"
+        tyre.pop("tread_error", None)
+        save(insp)
+    background.add_task(tread_job, inspection_id, position, tyre["tread_photo"])
+    return insp
 
 
 @app.post("/api/inspections/{inspection_id}/tyres/{position}/analyze")
