@@ -5,6 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#26282d">
 <title>Informe de neumáticos</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+</script>
+<script type="module">
+  // Coche 3D holográfico (shared/car3d.js). main() lo pinta cuando el informe ha cargado.
+  import { createCarViewer, sizeFromReport, wheelsFromReport } from "/shared/car3d.js";
+  window.renderCar3D = (el, r) => {
+    const car = createCarViewer(el, { body: r.vehicle && r.vehicle.body_type, color: r.vehicle && r.vehicle.color_hex, hud: "Rodi Vision · " + r.plate });
+    car.setWheels(wheelsFromReport(r));
+    car.setSizeLabel(sizeFromReport(r));
+    return car;
+  };
+  window.dispatchEvent(new Event("car3d-ready"));
+</script>
 <style>
   :root {
     --bg: #f4f4f2; --panel: #fff; --line: #e2e1dc; --fg: #1d1f24; --muted: #6b6e76; --dark: #26282d; --accent: #f2b705;
@@ -70,6 +84,10 @@
   @media (max-width: 480px) { .legend { grid-template-columns: repeat(2, 1fr); } .car { grid-template-columns: 1fr 70px 1fr; } }
 
   .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .car3d-card { padding: 0; overflow: hidden; border: 0; height: 300px; box-shadow: 0 12px 30px rgba(4,20,32,.25); }
+  .car3d-card #car3d { height: 100%; }
+  .car3d-hint { text-align: center; color: var(--muted); font-size: .8rem; margin: -8px 0 0; }
+  @media print { .car3d-card, .car3d-hint { display: none; } }
   .btn { font: inherit; font-weight: 700; padding: 12px 18px; border-radius: 10px; border: 0; background: var(--accent); color: var(--fg); cursor: pointer; }
   footer { text-align: center; color: var(--muted); font-size: .8rem; }
   .error { text-align: center; padding: 60px 20px; color: var(--muted); }
@@ -147,6 +165,9 @@ async function main() {
       ${r.extra.length ? `<ul>${r.extra.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
     </section>
 
+    <section class="card car3d-card"><div id="car3d"></div></section>
+    <p class="car3d-hint">Gira el coche con el dedo</p>
+
     <section class="card">
       <h2>Estado de las ruedas</h2>
       <div class="car">
@@ -182,6 +203,10 @@ async function main() {
 
     <div class="actions"><button class="btn" onclick="window.print()">Guardar como PDF</button></div>
     <footer>Informe generado con Rodi Vision · Ref. ${esc(r.inspection_id)}</footer>`;
+
+  const box = document.getElementById("car3d");
+  const draw = () => window.renderCar3D(box, r);
+  if (window.renderCar3D) draw(); else window.addEventListener("car3d-ready", draw, { once: true });
 }
 main();
 </script>

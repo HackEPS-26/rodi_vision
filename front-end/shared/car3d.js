@@ -130,20 +130,25 @@ function glowTexture() {
 }
 
 function beamTexture() {
+  // Lámina de luz: brillante abajo (donde toca el coche), se desvanece hacia arriba y a los lados
   const c = document.createElement("canvas");
-  c.width = 4;
-  c.height = 256;
+  c.width = c.height = 128;
   const g = c.getContext("2d");
-  const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, "rgba(90,209,255,0)");
-  grad.addColorStop(0.5, "rgba(160,235,255,.9)");
-  grad.addColorStop(1, "rgba(90,209,255,0)");
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 4, 256);
-  const t = new THREE.CanvasTexture(c);
-  t.rotation = Math.PI / 2;
-  t.center.set(0.5, 0.5);
-  return t;
+  const v = g.createLinearGradient(0, 0, 0, 128);
+  v.addColorStop(0, "rgba(120,225,255,0)");
+  v.addColorStop(0.75, "rgba(140,230,255,.55)");
+  v.addColorStop(1, "rgba(200,245,255,.95)");
+  g.fillStyle = v;
+  g.fillRect(0, 0, 128, 128);
+  g.globalCompositeOperation = "destination-in";
+  const h = g.createLinearGradient(0, 0, 128, 0);
+  h.addColorStop(0, "rgba(0,0,0,0)");
+  h.addColorStop(0.2, "rgba(0,0,0,1)");
+  h.addColorStop(0.8, "rgba(0,0,0,1)");
+  h.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = h;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
 }
 
 // ------------------------------------------------------------------ visor
@@ -217,7 +222,7 @@ export function createCarViewer(container, options = {}) {
 
   // Haz de escaneo
   const beam = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.2, 1.6),
+    new THREE.PlaneGeometry(1.7, 1),
     new THREE.MeshBasicMaterial({ map: beamTexture(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
   );
   beam.position.y = 0.7;
@@ -489,13 +494,13 @@ export function createCarViewer(container, options = {}) {
     if (state.scanning) {
       state.scanT = (state.scanT + dt / 2.2) % 1;
       state.reveal = state.zMax + 0.3 - state.scanT * span;
-      beam.material.opacity = Math.min(0.85, beam.material.opacity + dt * 3);
+      beam.material.opacity = Math.min(0.6, beam.material.opacity + dt * 3);
     } else {
       beam.material.opacity = Math.max(0, beam.material.opacity - dt * 2);
     }
     if (state.scanning) beam.position.z = state.reveal;
-    beam.position.y = (state.height || 1) * 0.55;
-    beam.scale.y = (state.height || 1) * 1.1;
+    beam.position.y = (state.height || 1) * 0.6;
+    beam.scale.y = (state.height || 1) * 1.2;
 
     // Mientras escanea, solo se ve nítido lo que el haz ya ha recorrido
     const revealZ = state.scanning ? state.reveal : -10;
@@ -564,4 +569,26 @@ export function createCarViewer(container, options = {}) {
       root.remove();
     },
   };
+}
+
+
+// ------------------------------------------------------------------ ayudas para informes
+
+const fmtMm = (v) => (v == null ? "—" : Number(v).toFixed(1).replace(".", ","));
+
+/** Ruedas a partir del informe: con mm -> color de estado; con foto -> "done"; si no -> "pending". */
+export function wheelsFromReport(report) {
+  const out = {};
+  for (const [pos, t] of Object.entries((report && report.tyres) || {})) {
+    if (t.measured) out[pos] = { status: t.status || "done", label: `<b>${fmtMm(t.min_mm)}</b> mm` };
+    else if (t.photo) out[pos] = { status: "done", label: "foto ✓" };
+    else out[pos] = { status: "pending" };
+  }
+  return out;
+}
+
+/** Etiqueta de medida del informe ("205/55 R16 94W" o las dos si delante y detrás difieren). */
+export function sizeFromReport(report) {
+  const sizes = [...new Set(Object.values((report && report.tyres) || {}).map((t) => t.size_full).filter(Boolean))];
+  return sizes.length ? sizes.join(" · ") : null;
 }

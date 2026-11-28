@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "sync-models": "node -e \"require('fs').cpSync('../shared/models','public/models',{recursive:true})\"",
+    "predev": "npm run sync-models",
+    "prebuild": "npm run sync-models"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

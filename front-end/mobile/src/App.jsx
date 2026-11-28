@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, getApiUrl, setApiUrl } from "./api";
+import Car3D from "./components/Car3D";
+import { sizeFromReport, wheelsFromReport } from "@shared/car3d.js";
 
 const POSITIONS = [
   { id: "front_left", label: "Delantera izquierda", short: "DI" },
@@ -41,6 +43,35 @@ function mergeInspection(prev, fresh) {
   return { ...fresh, tyres, sizes };
 }
 
+const fmtSize = (sw) => (sw && sw.width_mm ? `${sw.width_mm}/${sw.aspect_pct} R${sw.rim_in} ${sw.load_index ?? ""}${sw.speed_symbol ?? ""}`.trim() : null);
+
+// Estado del coche 3D durante la inspección (lo comparten los 3 pasos)
+function inspectionCar(insp, screen) {
+  const sizes = insp.sizes || {};
+  const scanning = Object.values(sizes).some((e) => e.status === "analyzing");
+  const labels = [...new Set(Object.values(sizes).filter((e) => e.status === "done").map((e) => fmtSize(e.sidewall)).filter(Boolean))];
+  const wheels = {};
+  for (const p of POSITIONS) {
+    const t = insp.tyres[p.id] || {};
+    const axleSize = p.id.startsWith("rear") && sizes.rear ? sizes.rear : sizes.all;
+    if (screen === "sizes") {
+      wheels[p.id] = axleSize && axleSize.status === "done" ? { status: "done" } : { status: "pending" };
+    } else if (t.tread_mm && t.status) {
+      wheels[p.id] = { status: t.status, label: `<b>${mm(Math.min(...Object.values(t.tread_mm)))}</b> mm` };
+    } else if (t.tread_photo) {
+      wheels[p.id] = { status: "done", label: "foto ✓" };
+    } else {
+      wheels[p.id] = { status: "pending", label: screen === "wear" ? p.short : null };
+    }
+  }
+  const hud = {
+    sizes: scanning ? "Leyendo medida…" : "Paso 1 · Medidas",
+    wear: "Paso 2 · Toca una rueda",
+    video: "Paso 3 · Vuelta 360°",
+  }[screen];
+  return { scanning, sizeLabel: labels.join(" · ") || null, wheels, hud };
+}
+
 function Steps({ current }) {
   const steps = ["Medidas", "Desgaste", "Vuelta 360°"];
   return (
@@ -58,10 +89,13 @@ function Steps({ current }) {
 
 export default function App() {
   // home | settings | new | vehicles | vehicle | inspection | sizes | wear | video
-  const [screen, setScreen] = useState("home");
+  // Enlaces directos (útiles para la demo): #vehicle=0343KFV o #inspection=<id>
+  const link = Object.fromEntries(new URLSearchParams(window.location.hash.slice(1)));
+  const [screen, setScreen] = useState(link.vehicle ? "vehicle" : link.inspection ? "inspection" : "home");
   const [inspection, setInspection] = useState(null);
-  const [plate, setPlate] = useState(null); // vehículo seleccionado en el historial
-  const [viewId, setViewId] = useState(null); // inspección que se está consultando
+  const [plate, setPlate] = useState(link.vehicle || null); // vehículo seleccionado en el historial
+  const [viewId, setViewId] = useState(link.inspection || null); // inspección que se está consultando
+  const [vehicle, setVehicle] = useState(null); // carrocería y color para el 3D
 
   // Mientras la IA lee alguna medida, refrescar la inspección cada 1,5 s
   const analyzing =
@@ -83,8 +117,12 @@ export default function App() {
   };
   const startWith = (insp) => {
     setInspection(insp);
+    setVehicle(null);
+    api.lookup(insp.plate, false).then((r) => setVehicle(r.known), () => {});
     setScreen(sizeOf(insp, "all") ? "wear" : "sizes");
   };
+  const inFlow = inspection && ["sizes", "wear", "video"].includes(screen);
+  const car = inFlow ? inspectionCar(inspection, screen) : null;
 
   return (
     <div className="app">
@@ -95,6 +133,19 @@ export default function App() {
         {inspection && ["sizes", "wear", "video"].includes(screen) && <span className="plate">{inspection.plate}</span>}
       </header>
       <main className="content">
+        {car && (
+          <Car3D
+            body={vehicle?.body_type}
+            color={vehicle?.color_hex}
+            wheels={car.wheels}
+            scanning={car.scanning}
+            sizeLabel={car.sizeLabel}
+            hud={car.hud}
+            rotateSpeed={screen === "video" ? 5 : 1.1}
+            height={230}
+            onWheelClick={screen === "wear" ? (pos) => document.getElementById(`tread-${pos}`)?.click() : null}
+          />
+        )}
         {screen === "home" && <Home go={setScreen} onOpen={openInspection} />}
         {screen === "settings" && <Settings onBack={() => setScreen("home")} />}
         {screen === "new" && <NewInspection onStart={startWith} onBack={() => setScreen("home")} />}
@@ -371,8 +422,13 @@ function Vehicle({ plate, onOpen, onStart, onBack }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const [lastReport, setLastReport] = useState(null);
+
   useEffect(() => {
-    api.vehicle(plate).then(setV, (e) => setError(e.message));
+    api.vehicle(plate).then((vehicle) => {
+      setV(vehicle);
+      if (vehicle.last_inspection) api.report(vehicle.last_inspection.id).then(setLastReport, () => {});
+    }, (e) => setError(e.message));
   }, [plate]);
 
   async function newInspection() {
@@ -391,6 +447,14 @@ function Vehicle({ plate, onOpen, onStart, onBack }) {
 
   return (
     <div className="stack">
+      <Car3D
+        body={v.body_type}
+        color={v.color_hex}
+        wheels={wheelsFromReport(lastReport)}
+        sizeLabel={sizeFromReport(lastReport)}
+        hud={v.last_inspection ? `Último estado · ${fdate(v.last_inspection.created_at)}` : "Sin inspecciones"}
+        height={220}
+      />
       <div className="vehicle-card">
         <span className="plate big-plate">{v.plate}</span>
         <h1>{vehicleName(v) || "Vehículo"}</h1>
@@ -464,20 +528,14 @@ function InspectionView({ id, onContinue, onBack, onHome }) {
           <span key={x}>{x}</span>
         ))}
       </div>
-      <div className="mini-car">
-        {POSITIONS.map((p) => {
-          const t = report.tyres[p.id];
-          const st = STATUS[t.status];
-          return (
-            <div key={p.id} className="mini-wheel">
-              <i className={`dot ${st ? st.cls : "s-none"}`} />
-              <span>
-                <b>{p.short}</b> {t.measured ? `${mm(t.min_mm)} mm` : "profundidad pendiente"}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+      <Car3D
+        body={report.vehicle?.body_type}
+        color={report.vehicle?.color_hex}
+        wheels={wheelsFromReport(report)}
+        sizeLabel={sizeFromReport(report)}
+        hud={`Inspección · ${insp.plate}`}
+        height={240}
+      />
       <div className="qr-box">
         <img src={api.qrUrl(insp.id)} alt="Código QR del informe" />
         <p className="muted">El cliente escanea este código para ver su informe.</p>

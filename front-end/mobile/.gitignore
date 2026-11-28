@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Copia de ../shared/models (se genera con npm run sync-models)
+public/models/

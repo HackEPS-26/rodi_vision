@@ -157,3 +157,10 @@ h2 { margin: 8px 0 0; font-size: 1.1rem; }
 .info { margin: 0; font-size: .88rem; background: #e3ebfc; color: #1f3f86; border-radius: 10px; padding: 10px 12px; }
 .link { font: inherit; font-weight: 700; background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
 .small-btn { padding: 6px 0; text-align: left; }
+
+/* ---- coche 3D ---- */
+.car3d-wrap {
+  border-radius: 18px; overflow: hidden; flex: none;
+  box-shadow: 0 10px 30px rgba(4, 20, 32, .35), inset 0 0 0 1px rgba(90, 209, 255, .25);
+}
+.content > .car3d-wrap { margin-bottom: 14px; }

@@ -86,6 +86,7 @@ def tyre_report(position: str, tyre: dict) -> dict:
         "position": position,
         "label": POSITIONS[position],
         "measured": bool(mm),
+        "photo": bool(tyre.get("tread_photo")),
         "tread_mm": mm,
         "min_mm": min_mm,
         "status": status,

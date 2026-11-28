@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rodi Vision · Taller</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+</script>
+<script type="module">
+  // Coche 3D holográfico (shared/car3d.js), compartido con la app y el informe
+  import { createCarViewer, sizeFromReport, wheelsFromReport } from "/shared/car3d.js";
+  window.car3d = { createCarViewer, sizeFromReport, wheelsFromReport };
+  window.dispatchEvent(new Event("car3d-ready"));
+</script>
 <style>
   :root {
     --bg: #f4f4f2; --panel: #fff; --line: #e2e1dc; --fg: #1d1f24; --muted: #6b6e76; --dark: #26282d;
@@ -51,6 +60,7 @@
   .v-head .plate { font-size: 1.6rem; background: #fff; border: 2px solid var(--fg); border-radius: 6px; padding: 2px 12px; }
   .v-head h2 { margin: 0; font-size: 1.2rem; }
   .v-head .spacer { flex: 1; }
+  .v3d { height: 300px; border-radius: 12px; overflow: hidden; margin-top: 16px; box-shadow: inset 0 0 0 1px rgba(90,209,255,.25); }
   .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 18px; }
   .form .wide { grid-column: 1 / -1; }
   .form-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
@@ -186,6 +196,7 @@ function vehicleForm(v) {
 
 function renderDetail() {
   const el = $("detail");
+  if (viewer3d) { viewer3d.dispose(); viewer3d = null; }
   if (mode === "new") {
     el.innerHTML = `<div class="v-head"><h2>Nuevo vehículo</h2></div>${vehicleForm({})}`;
     bindForm(); $("f-plate").focus(); return;
@@ -202,12 +213,36 @@ function renderDetail() {
       <button class="danger" id="del-vehicle">Eliminar vehículo</button>
     </div>
     <div id="confirm-vehicle"></div>
+    <div class="v3d" id="v3d"></div>
     ${vehicleForm(v)}
     <h3>Inspecciones e informes <span class="muted">${v.inspections_count}</span></h3>
     <div id="inspections"></div>`;
   bindForm();
   $("del-vehicle").onclick = () => { confirming = "vehicle"; renderConfirmVehicle(); };
   renderInspections();
+  draw3d(v);
+}
+
+// Coche 3D de la ficha: carrocería y color del vehículo + estado de su última inspección
+let viewer3d = null;
+async function draw3d(v) {
+  if (viewer3d) { viewer3d.dispose(); viewer3d = null; }
+  const box = $("v3d");
+  if (!box) return;
+  if (!window.car3d) await new Promise((ok) => window.addEventListener("car3d-ready", ok, { once: true }));
+  if (!document.body.contains(box)) return; // se cambió de vehículo mientras cargaba
+  viewer3d = window.car3d.createCarViewer(box, {
+    body: v.body_type, color: v.color_hex,
+    hud: v.last_inspection ? `${v.plate} · último estado` : `${v.plate} · sin inspecciones`,
+  });
+  if (v.last_inspection) {
+    try {
+      const r = await api(`/api/inspections/${v.last_inspection.id}/report`);
+      if (!viewer3d || !document.body.contains(box)) return;
+      viewer3d.setWheels(window.car3d.wheelsFromReport(r));
+      viewer3d.setSizeLabel(window.car3d.sizeFromReport(r));
+    } catch { /* sin informe: el coche se queda sin estados */ }
+  }
 }
 
 function renderConfirmVehicle() {
