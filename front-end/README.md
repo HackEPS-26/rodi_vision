@@ -11,11 +11,44 @@ App para la revisión de entrada de vehículos en el taller (reto Rodi Motor Ser
 
 | Nivel | Estado |
 |---|---|
-| N1 · Descifrar el código | ✅ Parser en `backend/n1_parser.py` |
-| N2 · Leer el flanco | 🟡 `backend/ai_vision.py`: Gemini lee la foto (hasta 3 lecturas + votación + validación con el N1). Necesita `GEMINI_API_KEY` |
+| N1 · Descifrar el código | ✅ `backend/n1_parser.py` + `score.py n1` (medidas con/sin barra, ZR y (94Y), C/LT y doble índice, llantas 22,5, índices 50-160, DOT de 3 y 4 cifras, fechas futuras rechazadas) |
+| N2 · Leer el flanco | 🟡 `backend/ai_vision.py` + `score.py n2`: Gemini lee la foto (2-3 lecturas, votación de medida y DOT por separado). Falta medir el acierto con las fotos de Rodi |
 | N3 · Profundidad | ⏳ La foto de la banda se guarda. La IA NO se usa para el desgaste: se medirá con la plantilla de referencia |
 | N4 · Informe | ✅ `backend/n4_report.py` + página `report/`: semáforo, diagnóstico por zonas (alineación/presión), antigüedad DOT, recomendación por ejes, QR y PDF (imprimir desde el navegador) |
 | N5 · Vuelta 360° | ⏳ El vídeo se sube; falta el análisis |
+
+## Script de corrección (N1 y N2)
+
+`backend/score.py` recibe los datos de prueba y devuelve **un JSON por elemento** (más `resultados.json` con todos).
+
+```bash
+cd backend
+# N1: texto transcrito del flanco (un código por línea, CSV id,texto o JSON)
+python3 score.py n1 examples/n1_ejemplo.txt
+python3 score.py n1 --texto "205/55 R16 91V DOT 4B2X 3423"
+
+# N2: fotos del flanco (una foto o una carpeta)
+python3 score.py n2 carpeta_de_fotos/
+
+# Opciones
+#   -o CARPETA          carpeta de salida (por defecto resultados_n1 / resultados_n2)
+#   --formato en        nombres de campo en inglés (por defecto, español)
+#   --esperado FICHERO  CSV/JSON con las respuestas correctas -> % de acierto por campo
+#   --sin-cache         (N2) volver a leer las fotos
+```
+
+Ejemplo de salida (`1.json`):
+```json
+{"id": "1", "nivel": 1, "entrada": "205/55 R16 91V DOT 4B2X 3423", "medida": "205/55 R16 91V",
+ "ancho_mm": 205, "perfil": 55, "construccion": "R", "llanta_pulgadas": 16,
+ "indice_carga": 91, "carga_kg": 615, "codigo_velocidad": "V", "velocidad_kmh": 240,
+ "dot": "3423", "dot_semana": 34, "dot_anio": 2023, "antiguedad_anios": 3,
+ "marcas": [], "valido": true, "avisos": [], "errores": []}
+```
+
+- **N1** no usa ningún servicio externo (solo Python 3.9+).
+- **N2** usa Gemini (`GEMINI_API_KEY` en `backend/.env`) y Pillow. Lee cada foto 2-3 veces y vota la medida y la fecha DOT por separado; la fecha solo se da por buena si dos lecturas coinciden. Las lecturas se guardan en caché (`backend/data/score_cache/`) para no repetir consultas.
+- Si Rodi pide otros nombres de campo, se cambian en `FIELD_NAMES` dentro de `score.py`.
 
 ## Arrancar
 
