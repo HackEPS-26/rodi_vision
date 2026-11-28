@@ -573,7 +573,7 @@ def model3d_download_job(plate: str, cand: dict, auto: bool) -> None:
         _set_model3d(plate, {**cand, "status": "error", "error": str(e), "auto": auto})
 
 
-AUTO_MIN_SCORE = 6  # solo se elige solo si el nombre coincide con marca y modelo
+AUTO_MIN_SCORE = 8  # marca y modelo en el nombre (7) + algo de calidad/popularidad
 
 
 def model3d_auto_job(plate: str) -> None:

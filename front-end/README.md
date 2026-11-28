@@ -23,6 +23,7 @@ App para la revisión de entrada de vehículos en el taller (reto Rodi Motor Ser
 ```bash
 cd backend
 pip install -r requirements.txt
+(cd tools && npm install)   # optimizador de los modelos 3D de Sketchfab
 python3 -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 - Admin: http://localhost:8000/admin/
@@ -95,7 +96,7 @@ Configuración en `backend/.env` (copiad `backend/.env.example`). Al cambiarlo, 
 |---|---|---|
 | [MyCarPlate](https://mycarplate.online/api) | Marca, modelo, año, combustible y color a partir de la matrícula | 100 consultas/mes |
 | [RegCheck](https://www.regcheck.org.uk) | Alternativa a MyCarPlate | 10 créditos; `5428GXS` es gratis para probar |
-| [Sketchfab](https://sketchfab.com/settings/password) | Modelo 3D real de cada coche (marca, modelo y año). Se elige solo si coincide claramente; en la web del taller se puede cambiar. Se descarga una vez a `backend/data/models3d/`. Solo licencias Creative Commons: el autor y la licencia se muestran bajo el modelo | Gratis con cuenta (`SKETCHFAB_API_TOKEN`) |
+| [Sketchfab](https://sketchfab.com/settings/password) | Modelo 3D real de cada coche (marca, modelo y año). Se elige solo si coincide claramente; en la web del taller se puede cambiar. Se descarga una vez a `backend/data/models3d/` y se optimiza (sin texturas, ~80.000 triángulos) con `backend/tools/optimize-glb.mjs`. Solo licencias Creative Commons: el autor y la licencia se muestran bajo el modelo | Gratis con cuenta (`SKETCHFAB_API_TOKEN`) |
 | [Google Gemini](https://aistudio.google.com/apikey) | N2: leer la medida y el DOT de la foto del flanco. Si un modelo está saturado se prueba el siguiente (`MODELS` en `ai_vision.py`) | Nivel gratuito de AI Studio |
 
 Las consultas de matrícula se guardan en caché (tabla `plate_lookups`), así que cada matrícula solo gasta un crédito. La app solo consulta la API cuando la matrícula está completa.

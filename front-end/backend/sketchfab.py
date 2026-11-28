@@ -7,8 +7,11 @@ Licencias: solo Creative Commons. Hay que mostrar autor y licencia junto al mode
 Configuración: SKETCHFAB_API_TOKEN en backend/.env.
 """
 import json
+import math
 import os
 import re
+import shutil
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,13 +22,20 @@ import vehicle_lookup  # noqa: F401  (carga backend/.env)
 
 API = "https://api.sketchfab.com/v3"
 TIMEOUT = 30
-MAX_MB = 15          # más pesado tarda demasiado en el móvil
-MAX_FACES = 250_000
+# Los modelos se optimizan en el servidor (sin texturas, ~80.000 triángulos), así que se
+# aceptan modelos originales pesados: suelen ser los de más calidad.
+MAX_MB = 90               # tamaño del GLB original en Sketchfab
+MAX_FACES = 1_500_000
+TARGET_TRIANGLES = 80_000
+TOOLS = Path(__file__).parent / "tools"
 # Palabras que suelen indicar que no es el coche de calle normal
 BAD_WORDS = ["wreck", "crash", "destroy", "damaged", "rusty", "race", "racing", "racecar", "rally", "drift",
              "police", "taxi", "ambulance", "lego", "minecraft", "toy", "cartoon", "chibi", "concept",
              "interior", "engine", "wheel", "rim", "tire", "seat only", "kit", "body kit", "rig", "animation",
-             "low poly psx", "ps1", "psx", "pixel", "voxel", "chassis", "frame", "scan of", "printable"]
+             "low poly psx", "ps1", "psx", "pixel", "voxel", "chassis", "frame", "scan of", "printable",
+             # piezas sueltas, no el coche entero
+             "vent", "part", "parts", "bumper", "grill", "grille", "mirror", "door", "hood", "bonnet", "spoiler",
+             "headlight", "taillight", "light", "lights", "exhaust", "brake", "caliper", "dashboard", "steering"]
 SHOW_MAX = 8
 
 
@@ -110,11 +120,16 @@ def _score(m: dict, brand: str, model: str, year: Optional[int]) -> Optional[flo
         else:
             diff = min(abs(y - year) for y in years)
             score += 2 if diff <= 2 else (0.5 if diff <= 5 else -1)
-    # Preferir modelos ligeros pero con detalle
-    if 3_000 <= faces <= 120_000:
-        score += 1.5
-    score -= size_mb / 10
-    score += min(m.get("likeCount") or 0, 200) / 200
+    # Calidad: modelos con detalle y populares en Sketchfab
+    if faces < 8_000:
+        score -= 2  # demasiado simples: parecen una caja
+    elif faces >= 30_000:
+        score += 1
+    score += 0.8 * math.log10((m.get("viewCount") or 0) + 1)   # 1.000 vistas -> +2,4
+    score += 1.0 * math.log10((m.get("likeCount") or 0) + 1)   # 100 likes -> +2
+    if m.get("staffpickedAt"):
+        score += 1
+    score -= size_mb / 60  # algo de preferencia por lo que se descarga rápido
     return round(score, 2)
 
 
@@ -142,6 +157,8 @@ def search_candidates(brand: str, model: str, year: Optional[int] = None) -> lis
                 "author": (m.get("user") or {}).get("displayName") or (m.get("user") or {}).get("username"),
                 "license": (m.get("license") or {}).get("label"),
                 "faces": m.get("faceCount"),
+                "views": m.get("viewCount"),
+                "likes": m.get("likeCount"),
                 "size_mb": round(((m.get("archives") or {}).get("glb") or {}).get("size", 0) / 1e6, 1),
                 "thumbnail": _thumb(m),
                 "viewer_url": m.get("viewerUrl"),
@@ -150,8 +167,20 @@ def search_candidates(brand: str, model: str, year: Optional[int] = None) -> lis
     return sorted(found.values(), key=lambda c: -c["score"])[:SHOW_MAX]
 
 
+def optimize(src: Path, dest: Path) -> dict:
+    """Quita texturas y simplifica con tools/optimize-glb.mjs (Node). Devuelve {"before", "after"}."""
+    node = shutil.which("node")
+    if not node or not (TOOLS / "node_modules").exists():
+        raise SketchfabError("Falta Node o las herramientas (cd backend/tools && npm install)")
+    r = subprocess.run([node, str(TOOLS / "optimize-glb.mjs"), str(src), str(dest), str(TARGET_TRIANGLES)],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        raise SketchfabError(f"No se ha podido optimizar el modelo: {r.stderr.strip()[-300:]}")
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
 def download(uid: str, dest_dir: Path) -> Path:
-    """Descarga el GLB (si no está ya). Devuelve la ruta local."""
+    """Descarga el GLB (si no está ya) y lo optimiza para el móvil. Devuelve la ruta local."""
     if not re.fullmatch(r"[0-9a-f]{32}", uid or ""):
         raise SketchfabError("Identificador de modelo no válido")
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -163,11 +192,21 @@ def download(uid: str, dest_dir: Path) -> Path:
     info = _get_json(f"{API}/models/{uid}/download", auth=True).get("glb")
     if not info or not info.get("url"):
         raise SketchfabError("Este modelo no se puede descargar en GLB")
-    if (info.get("size") or 0) > MAX_MB * 1.5e6:
-        raise SketchfabError("El modelo pesa demasiado para el móvil")
-    tmp = dest.with_suffix(".part")
-    with urllib.request.urlopen(urllib.request.Request(info["url"], headers={"User-Agent": "rodi-vision/0.1"}), timeout=120) as res, tmp.open("wb") as f:
+    if (info.get("size") or 0) > MAX_MB * 1.2e6:
+        raise SketchfabError("El modelo es demasiado grande")
+    raw = dest_dir / f"{uid}.orig.glb"
+    tmp = raw.with_suffix(".part")
+    with urllib.request.urlopen(urllib.request.Request(info["url"], headers={"User-Agent": "rodi-vision/0.1"}), timeout=300) as res, tmp.open("wb") as f:
         while chunk := res.read(1 << 16):
             f.write(chunk)
-    tmp.rename(dest)
+    tmp.rename(raw)
+    try:
+        optimize(raw, dest)
+    except SketchfabError:
+        if raw.stat().st_size <= 15e6:
+            shutil.copyfile(raw, dest)  # sin optimizar, pero lo bastante ligero
+        else:
+            raise
+    finally:
+        raw.unlink(missing_ok=True)  # el original no hace falta
     return dest

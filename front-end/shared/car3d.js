@@ -77,9 +77,9 @@ function injectCss() {
 function holoMaterial(color) {
   return new THREE.ShaderMaterial({
     transparent: true,
-    depthWrite: false,
+    depthWrite: true, // sólido: no se ve el interior a través de la carrocería
     side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     uniforms: {
       uColor: { value: new THREE.Color(color) },
       uTint: { value: new THREE.Color(color) },
@@ -104,20 +104,26 @@ function holoMaterial(color) {
       uniform float uTime; uniform float uReveal; uniform float uBand; uniform float uOpacity;
       varying vec3 vNormal; varying vec3 vView; varying vec3 vWorld;
       void main() {
-        float fres = pow(1.0 - abs(dot(normalize(vView), normalize(vNormal))), 2.2);
-        float lines = smoothstep(0.88, 1.0, fract(vWorld.y * 38.0 - uTime * 0.6)) * 0.22;
+        vec3 n = normalize(vNormal);
+        if (!gl_FrontFacing) n = -n;
+        vec3 v = normalize(vView);
+        float fres = pow(1.0 - abs(dot(v, n)), 2.4);
+        // Luz suave desde arriba-delante (en espacio de cámara) + luz de relleno
+        float diff = max(dot(n, normalize(vec3(0.35, 0.75, 0.55))), 0.0);
+        float shade = 0.32 + 0.68 * diff;
+        float lines = smoothstep(0.9, 1.0, fract(vWorld.y * 38.0 - uTime * 0.6)) * 0.12;
         float revealed = smoothstep(uReveal - 0.02, uReveal + 0.02, vWorld.z);
         float band = (1.0 - smoothstep(0.0, 0.07, abs(vWorld.z - uReveal))) * uBand;
         vec3 base = mix(uColor, uTint, uTintAmount);
-        vec3 col = base * (0.35 + fres * 1.4) + vec3(1.0) * fres * 0.25 + base * lines + vec3(1.0, 0.93, 0.6) * band * 1.6;
-        float alpha = (0.07 + fres * 0.85 + lines) * mix(0.18, 1.0, revealed) + band * 0.9;
+        vec3 col = base * shade + base * fres * 0.9 + vec3(1.0) * fres * 0.35 + base * lines + vec3(1.0, 0.95, 0.7) * band * 1.4;
+        float alpha = mix(0.14, 0.94, revealed) + fres * 0.06 + band * 0.6;
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0) * uOpacity);
       }`,
   });
 }
 
 function edgeMaterial(color) {
-  return new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
+  return new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false });
 }
 
 function glowTexture() {
@@ -372,7 +378,8 @@ export function createCarViewer(container, options = {}) {
     controls.target.set(0, state.height * 0.45, 0);
 
     const faces = countFaces(car);
-    const edgeAngle = faces > 150_000 ? null : faces > 40_000 ? 45 : faces > 8_000 ? 35 : 28;
+    // Aristas solo en modelos sencillos: en los reales (densos) salen como manchas
+    const edgeAngle = custom ? (faces > 20_000 ? null : 40) : 28;
     const wheelGroups = custom ? findWheelMeshes(car) : kenneyWheels(car);
     const wheelMeshes = new Set(Object.values(wheelGroups).flat().flatMap((o) => meshesOf(o)));
 
