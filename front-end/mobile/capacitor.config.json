@@ -1,0 +1,9 @@
+{
+  "appId": "com.hackeps.rodivision",
+  "appName": "Rodi Vision",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}

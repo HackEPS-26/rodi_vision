@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Car3D · demo</title>
+<style>
+  body { margin: 0; background: #040b12; color: #dff7ff; font-family: system-ui, sans-serif; }
+  #car { height: 62vh; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; }
+  button, select { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid #1d6d8f; background: #0b2233; color: #dff7ff; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="car"></div>
+<div class="bar">
+  <select id="body"><option>hatchback-sports</option><option>sedan</option><option>sedan-sports</option><option>suv</option><option>suv-luxury</option><option>van</option></select>
+  <button id="scan">Escanear</button>
+  <button id="size">Medida</button>
+  <button id="wheels">Estados</button>
+  <button id="damage">Daños</button>
+</div>
+<script type="module">
+  import { createCarViewer } from "/shared/car3d.js";
+  const p = new URLSearchParams(location.search);
+  const car = createCarViewer(document.getElementById("car"), { body: p.get("body") || "hatchback-sports", modelUrl: p.get("url"), hud: "Escáner · 0343KFV", color: p.get("color"), autoRotate: p.get("rotate") !== "0" });
+  window.car = car;
+  const $ = (id) => document.getElementById(id);
+  $("body").onchange = (e) => car.setBody(e.target.value);
+  let scanning = false;
+  $("scan").onclick = () => car.setScanning((scanning = !scanning));
+  $("size").onclick = () => car.setSizeLabel("205/55 R16 94W");
+  $("wheels").onclick = () => car.setWheels({
+    front_left: { status: "ok", label: "<b>4,8</b> mm" }, front_right: { status: "ok", label: "<b>4,5</b> mm" },
+    rear_left: { status: "change", label: "<b>2,7</b> mm" }, rear_right: { status: "illegal", label: "<b>1,4</b> mm" },
+  });
+  $("damage").onclick = () => car.setDamages([{ zone: "front_right", label: "Rayada parachoques" }, { zone: "rear_left", label: "Golpe puerta" }]);
+  if (p.get("state") === "full") { $("size").click(); $("wheels").click(); $("damage").click(); }
+  if (p.get("state") === "scan") { car.setScanning(true); }
+</script>
+</body>
+</html>
