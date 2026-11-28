@@ -139,11 +139,12 @@ def _thumb(m: dict) -> Optional[str]:
     return (good or imgs or [{}])[0].get("url")
 
 
-def search_candidates(brand: str, model: str, year: Optional[int] = None) -> list:
+def search_candidates(brand: str, model: str, year: Optional[int] = None, extra_queries=None, limit: int = SHOW_MAX) -> list:
     if not brand or not model:
         return []
     found = {}
-    for q in _queries(brand, model, year):
+    queries = list(dict.fromkeys([*(extra_queries or []), *_queries(brand, model, year)]))[:7]
+    for q in queries:
         params = urllib.parse.urlencode({"type": "models", "downloadable": "true", "q": q, "count": 24})
         for m in _get_json(f"{API}/search?{params}").get("results", []):
             if m["uid"] in found:
@@ -162,9 +163,11 @@ def search_candidates(brand: str, model: str, year: Optional[int] = None) -> lis
                 "size_mb": round(((m.get("archives") or {}).get("glb") or {}).get("size", 0) / 1e6, 1),
                 "thumbnail": _thumb(m),
                 "viewer_url": m.get("viewerUrl"),
+                "tags": [t.get("name") for t in (m.get("tags") or []) if t.get("name")][:12],
+                "description": (m.get("description") or "")[:300],
                 "score": s,
             }
-    return sorted(found.values(), key=lambda c: -c["score"])[:SHOW_MAX]
+    return sorted(found.values(), key=lambda c: -c["score"])[:limit]
 
 
 def optimize(src: Path, dest: Path) -> dict:

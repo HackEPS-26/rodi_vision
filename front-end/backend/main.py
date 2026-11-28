@@ -30,6 +30,7 @@ from n1_parser import parse_tyre_code, tread_status
 from n4_report import build_report
 from vehicle_lookup import PlateNotFound, available_provider, lookup_plate
 from vehicle_style import body_type, color_hex
+import model_match
 import sketchfab
 
 BASE = Path(__file__).parent
@@ -42,6 +43,16 @@ POSITIONS = ["front_left", "front_right", "rear_left", "rear_right"]
 
 app = FastAPI(title="Rodi Vision API")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def no_stale_pages(request, call_next):
+    """La web del taller, el informe y el visor 3D se revalidan siempre: si no, el navegador puede
+    seguir mostrando una versión antigua tras un cambio (si no han cambiado, responde 304 y no pesa)."""
+    response = await call_next(request)
+    if request.url.path.startswith(("/admin", "/report", "/shared")) and not request.url.path.endswith(".glb"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 def db():
@@ -264,6 +275,35 @@ def lookup(plate: str, remote: bool = True, force: bool = False):
     if not known or force:
         external, error = cached_lookup(p, allow_remote=remote)
     return {"plate": p, "known": known, "external": external, "error": error, "provider": available_provider()}
+
+
+@app.get("/api/dashboard")
+def dashboard():
+    """Resumen para el panel del taller: cifras, últimas inspecciones y coches que requieren atención."""
+    today = datetime.now().date().isoformat()
+    with db() as c:
+        vehicles = {r["plate"]: dict(r) for r in c.execute("SELECT * FROM vehicles")}
+        rows = c.execute("SELECT id FROM inspections ORDER BY created_at DESC").fetchall()
+    inspections = [inspection_summary(load(r["id"])) | {"plate": load(r["id"])["plate"]} for r in rows]
+    latest = {}
+    for i in inspections:  # la más reciente de cada vehículo
+        latest.setdefault(i["plate"], i)
+    def with_vehicle(i):
+        v = vehicles.get(i["plate"], {})
+        return {**i, "brand": v.get("brand"), "model": v.get("model"), "year": v.get("year")}
+    attention = [with_vehicle(i) for i in latest.values() if i["report_status"] in ("change", "illegal")]
+    return {
+        "counts": {
+            "vehicles": len(vehicles),
+            "inspections": len(inspections),
+            "today": sum(1 for i in inspections if i["created_at"].startswith(today)),
+            "in_progress": sum(1 for i in latest.values() if i["status"] != "completed"),
+            "attention": len(attention),
+        },
+        "recent": [with_vehicle(i) for i in inspections[:10]],
+        "attention": attention,
+        "in_progress": [with_vehicle(i) for i in latest.values() if i["status"] != "completed"],
+    }
 
 
 @app.get("/api/vehicles")
@@ -515,6 +555,34 @@ def reanalyze_size(inspection_id: str, axle: str, background: BackgroundTasks):
     return insp
 
 
+class DotIn(BaseModel):
+    dot: str  # 4 cifras: semana + año, p. ej. "4921"
+
+
+@app.post("/api/inspections/{inspection_id}/size/{axle}/dot")
+def set_size_dot(inspection_id: str, axle: str, body: DotIn):
+    """El mecánico escribe la fecha DOT cuando la IA no la ha podido leer."""
+    dot = re.sub(r"\D", "", body.dot)
+    if len(dot) != 4 or not 1 <= int(dot[:2]) <= 53:
+        raise HTTPException(400, "Escribe las 4 cifras del DOT: semana (01-53) y año, p. ej. 4921")
+    with LOCK:
+        insp = load(inspection_id)
+        entry = (insp.get("sizes") or {}).get(axle)
+        if not entry or not (entry.get("sidewall") or {}).get("width_mm"):
+            raise HTTPException(400, "Primero tiene que leerse la medida")
+        sw = entry["sidewall"]
+        size_txt = f"{sw['width_mm']}/{sw['aspect_pct']} R{sw['rim_in']} {sw.get('load_index') or ''}{sw.get('speed_symbol') or ''}"
+        parsed = parse_tyre_code(f"{size_txt} DOT {dot}")
+        if not parsed.get("dot_year"):
+            raise HTTPException(400, "; ".join(parsed.get("errors") or ["Fecha DOT no válida"]))
+        entry["sidewall"] = {**sw, **{k: parsed.get(k) for k in ("dot_week", "dot_year", "age_years")},
+                             "raw": parsed["raw"], "dot_status": "manual"}
+        entry["status"], entry["error"] = "done", None
+        apply_sizes(insp)
+        save(insp)
+    return insp
+
+
 @app.delete("/api/inspections/{inspection_id}/size/{axle}")
 def delete_size(inspection_id: str, axle: str):
     """Quitar la medida distinta de las traseras (vuelven a usar la de "all")."""
@@ -540,8 +608,10 @@ def model3d_public(raw) -> Optional[dict]:
     if m.get("status") != "ready":
         return {"status": m.get("status"), "name": m.get("name"), "error": m.get("error")}
     credit = f"Modelo 3D: «{m.get('name')}» por {m.get('author')} · {m.get('license')} (Sketchfab)"
-    return {**{k: m.get(k) for k in ("uid", "name", "author", "license", "viewer_url", "auto")},
-            "status": "ready", "url": f"/models3d/{m['uid']}.glb", "credit": credit}
+    out = {**{k: m.get(k) for k in ("uid", "name", "author", "license", "viewer_url", "auto", "match_score", "match_reason")},
+           "status": "ready", "url": f"/models3d/{m['uid']}.glb", "credit": credit}
+    out["approximate"] = m.get("match_score") is not None and m["match_score"] < EXACT_MATCH
+    return out
 
 
 def _set_model3d(plate: str, data: Optional[dict]) -> None:
@@ -550,19 +620,39 @@ def _set_model3d(plate: str, data: Optional[dict]) -> None:
                   (json.dumps(data, ensure_ascii=False) if data else None, plate))
 
 
-def model3d_candidates(brand: str, model: str, year) -> list:
-    """Candidatos de Sketchfab (en caché: cada búsqueda se hace una sola vez)."""
+def model3d_search(row) -> dict:
+    """Busca el modelo 3D que más se parece al coche. En caché: se hace una vez por marca/modelo/año.
+
+    1. Ficha del coche con IA (generación, carrocería, búsquedas en inglés)
+    2. Búsqueda en Sketchfab con esas búsquedas + las de siempre, filtro y puntuación por nombre
+    3. La IA compara las miniaturas de los mejores con el coche y los reordena
+    Devuelve {"profile": {...} | None, "candidates": [...]}
+    """
+    brand, model, year = row["brand"], row["model"], row["year"]
     year_i = int(year) if str(year or "").isdigit() else None
-    key = f"{(brand or '').lower()}|{(model or '').lower()}|{year_i or ''}"
+    key = f"v2|{(brand or '').lower()}|{(model or '').lower()}|{year_i or ''}"
     with db() as c:
-        row = c.execute("SELECT data FROM model3d_searches WHERE query = ?", (key,)).fetchone()
-    if row:
-        return json.loads(row["data"])
-    found = sketchfab.search_candidates(brand, model, year_i)
+        cached = c.execute("SELECT data FROM model3d_searches WHERE query = ?", (key,)).fetchone()
+    if cached:
+        return json.loads(cached["data"])
+    # Datos extra de la matrícula (puertas, versiones) si los hay
+    with db() as c:
+        lk = c.execute("SELECT data FROM plate_lookups WHERE plate = ?", (row["plate"],)).fetchone()
+    extra = json.loads(lk["data"]) if lk else {}
+    info = {"brand": brand, "model": model, "year": year_i, "fuel": row["fuel"], "engine": row["engine"],
+            "doors": extra.get("doors"), "versions": extra.get("versions")}
+    profile = model_match.vehicle_profile(info)
+    found = sketchfab.search_candidates(brand, model, year_i, extra_queries=(profile or {}).get("queries"), limit=12)
+    found = model_match.rerank(profile, info, found)[: sketchfab.SHOW_MAX]
+    result = {"profile": profile, "candidates": found}
     with db() as c:
         c.execute("INSERT OR REPLACE INTO model3d_searches VALUES (?, ?, ?)",
-                  (key, json.dumps(found, ensure_ascii=False), datetime.now().isoformat(timespec="seconds")))
-    return found
+                  (key, json.dumps(result, ensure_ascii=False), datetime.now().isoformat(timespec="seconds")))
+    return result
+
+
+def model3d_candidates(row) -> list:
+    return model3d_search(row)["candidates"]
 
 
 def model3d_download_job(plate: str, cand: dict, auto: bool) -> None:
@@ -573,7 +663,9 @@ def model3d_download_job(plate: str, cand: dict, auto: bool) -> None:
         _set_model3d(plate, {**cand, "status": "error", "error": str(e), "auto": auto})
 
 
-AUTO_MIN_SCORE = 8  # marca y modelo en el nombre (7) + algo de calidad/popularidad
+AUTO_MIN_SCORE = 8  # sin IA: marca y modelo en el nombre (7) + algo de calidad/popularidad
+AUTO_MIN_MATCH = 5   # con IA: el mismo modelo aunque no sea exacto (mejor que el genérico)
+EXACT_MATCH = 7      # a partir de aquí se considera el coche correcto; por debajo, "aproximado"
 
 
 def model3d_auto_job(plate: str) -> None:
@@ -581,16 +673,21 @@ def model3d_auto_job(plate: str) -> None:
     if not sketchfab.configured():
         return
     with db() as c:
-        row = c.execute("SELECT brand, model, year, model3d FROM vehicles WHERE plate = ?", (plate,)).fetchone()
+        row = c.execute("SELECT * FROM vehicles WHERE plate = ?", (plate,)).fetchone()
     if not row or row["model3d"] or not row["brand"] or not row["model"]:
         return
     _set_model3d(plate, {"status": "searching", "auto": True})
     try:
-        cands = model3d_candidates(row["brand"], row["model"], row["year"])
+        cands = model3d_candidates(row)
     except sketchfab.SketchfabError as e:
         _set_model3d(plate, {"status": "error", "error": str(e), "auto": True})
         return
-    if cands and cands[0]["score"] >= AUTO_MIN_SCORE:
+    good = False
+    if cands:
+        top = cands[0]
+        # Con la IA: nota visual >= 7 y mismo modelo. Sin la IA: puntuación por nombre.
+        good = top["match_score"] >= AUTO_MIN_MATCH and top.get("match_same_model") if "match_score" in top else top["score"] >= AUTO_MIN_SCORE
+    if good:
         _set_model3d(plate, {**cands[0], "status": "downloading", "auto": True})
         model3d_download_job(plate, cands[0], auto=True)
     else:
@@ -599,11 +696,12 @@ def model3d_auto_job(plate: str) -> None:
 
 @app.get("/api/vehicles/{plate}/model3d/candidates")
 def get_model3d_candidates(plate: str):
+    """{"profile": ficha deducida por la IA, "candidates": [... con match_score y match_reason]}"""
     row = get_vehicle_row(plate)
     if not row["brand"] or not row["model"]:
         raise HTTPException(400, "Rellena primero la marca y el modelo del vehículo")
     try:
-        return model3d_candidates(row["brand"], row["model"], row["year"])
+        return model3d_search(row)
     except sketchfab.SketchfabError as e:
         raise HTTPException(502, str(e))
 
@@ -626,7 +724,7 @@ def choose_model3d(plate: str, body: Model3DChoice, background: BackgroundTasks)
     if not body.uid:
         _set_model3d(row["plate"], {"status": "generic"})  # elegido a mano: no volver a buscar solo
         return get_vehicle(row["plate"])
-    cands = model3d_candidates(row["brand"], row["model"], row["year"]) if row["brand"] else []
+    cands = model3d_candidates(row) if row["brand"] else []
     cand = next((c for c in cands if c["uid"] == body.uid), None)
     if not cand:
         raise HTTPException(404, "Ese modelo no está entre los candidatos de este vehículo")
@@ -635,10 +733,29 @@ def choose_model3d(plate: str, body: Model3DChoice, background: BackgroundTasks)
     return get_vehicle(row["plate"])
 
 
+@app.post("/api/read-plate")
+def read_plate_photo(photo: UploadFile = File(...)):
+    """Lee la matrícula de una foto (para no tener que escribirla con guantes)."""
+    tmp = DATA / f"plate_{uuid.uuid4().hex[:8]}.jpg"
+    with tmp.open("wb") as f:
+        shutil.copyfileobj(photo.file, f)
+    try:
+        plate = ai_vision.read_plate(tmp)
+    except ai_vision.VisionError as e:
+        raise HTTPException(502, str(e))
+    finally:
+        tmp.unlink(missing_ok=True)
+    if not plate:
+        raise HTTPException(422, "No se ve la matrícula en la foto. Acércate y que salga recta.")
+    return {"plate": plate}
+
+
 @app.get("/api/status")
 def status():
     """Qué servicios externos están configurados."""
-    return {"vision": ai_vision.configured(), "plate_lookup": available_provider()}
+    import claude_cli
+    return {"vision": ai_vision.configured() or claude_cli.available(), "plate_lookup": available_provider(),
+            "claude_fallback": claude_cli.status()}
 
 
 @app.post("/api/inspections/{inspection_id}/video")

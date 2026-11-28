@@ -11,11 +11,60 @@ App para la revisión de entrada de vehículos en el taller (reto Rodi Motor Ser
 
 | Nivel | Estado |
 |---|---|
-| N1 · Descifrar el código | ✅ Parser en `backend/n1_parser.py` |
-| N2 · Leer el flanco | 🟡 `backend/ai_vision.py`: Gemini lee la foto (hasta 3 lecturas + votación + validación con el N1). Necesita `GEMINI_API_KEY` |
+| N1 · Descifrar el código | ✅ `backend/n1_parser.py` + `score.py n1` (medidas con/sin barra, ZR y (94Y), C/LT y doble índice, llantas 22,5, índices 50-160, DOT de 3 y 4 cifras, fechas futuras rechazadas) |
+| N2 · Leer el flanco | 🟡 `backend/ai_vision.py` + `score.py n2`: Gemini lee la foto (2-3 lecturas, votación de medida y DOT por separado). Falta medir el acierto con las fotos de Rodi |
 | N3 · Profundidad | ⏳ La foto de la banda se guarda. La IA NO se usa para el desgaste: se medirá con la plantilla de referencia |
 | N4 · Informe | ✅ `backend/n4_report.py` + página `report/`: semáforo, diagnóstico por zonas (alineación/presión), antigüedad DOT, recomendación por ejes, QR y PDF (imprimir desde el navegador) |
 | N5 · Vuelta 360° | ⏳ El vídeo se sube; falta el análisis |
+
+## Script de corrección (N1 y N2)
+
+`backend/score.py` recibe los datos de prueba y devuelve **un JSON por elemento**, más `results.json` (todos, con resumen) y `results.csv` (tabla para revisar a ojo).
+
+```bash
+cd backend
+# N1: texto transcrito del flanco (un código por línea, CSV id,texto o JSON)
+python3 score.py n1 examples/n1_ejemplo.txt --validar --esperado examples/n1_respuestas.csv
+python3 score.py n1 --texto "205/55 R16 91V DOT 4B2X 3423"
+
+# N2: fotos del flanco (una foto o una carpeta)
+python3 score.py n2 carpeta_de_fotos/ --validar
+
+# -o CARPETA salida · --esperado FICHERO % de acierto · --validar contra el esquema · --sin-cache (N2)
+```
+
+### Formato `rodi-vision/tyre-reading` v1.0
+Contrato formal: [`backend/schemas/tyre-reading.schema.json`](backend/schemas/tyre-reading.schema.json) (JSON Schema 2020-12).
+
+```json
+{
+  "schema": "rodi-vision/tyre-reading", "version": "1.0", "id": "1", "level": 1,
+  "source": { "type": "text", "text": "MICHELIN 205/55 R16 91V DOT 4B2X 3423", "file": null, "sha1": null },
+  "result": { "tyre": {
+    "brand": "Michelin",
+    "size": { "text": "205/55 R16", "type_prefix": null, "width_mm": 205, "aspect_ratio_pct": 55,
+              "construction": "R", "zr": false, "rim_diameter_in": 16, "commercial": false },
+    "service": { "text": "91V", "load_index": 91, "load_kg": 615, "load_index_dual": null, "load_kg_dual": null,
+                 "speed_symbol": "V", "speed_max_kmh": 240, "speed_above_max": false },
+    "manufacture": { "dot_full": "DOT 4B2X 3423", "plant_code": "4B", "date_code": "3423",
+                     "week": 34, "year": 2023, "iso_week": "2023-W34", "age_years": 3 },
+    "markings": [] } },
+  "quality": { "valid": true, "confidence": { "size": 1.0, "dot": 1.0 }, "dot_status": "confirmed", "readings": null },
+  "evidence": { "text_read": null, "dot_candidates": [], "model": "n1_parser (reglas)" },
+  "warnings": [], "errors": [],
+  "processing": { "engine": "rodi-vision", "engine_version": "0.5", "processed_at": "2026-11-28T18:04:06+00:00", "seconds": null }
+}
+```
+
+**Por qué este formato**
+- **Un mismo sobre para todos los niveles**: cambia solo `result` (`tyre` en N1/N2; `tread` en N3 y `damages` en N5 cuando existan).
+- **Versionado** (`schema` + `version`): añadir campos es una versión menor y no rompe a quien ya lo lee.
+- **Estructura de la norma del neumático**: medida (ETRTO), descripción de servicio (carga + velocidad), fabricación (DOT/TIN) y marcas.
+- **Unidades en el nombre** (`width_mm`, `load_kg`, `speed_max_kmh`) y **fechas ISO** (`2023-W34`): sin ambigüedad.
+- **Calidad y evidencia separadas del dato**: confianza por campo, estado del DOT (`confirmed` = dos lecturas coinciden, `single`, `doubtful`, `not_found`, `manual`), texto leído y modelo usado. No solo damos el dato: decimos lo seguros que estamos y por qué.
+- **Validable**: `--validar` comprueba cada documento contra el esquema.
+
+**Requisitos**: N1 solo Python 3.9+. N2 usa Gemini (`GEMINI_API_KEY` en `backend/.env`) y Pillow; cada foto se lee 2-3 veces y la fecha DOT solo se confirma si dos lecturas coinciden. Las lecturas del modelo bueno se guardan en caché (`backend/data/score_cache/`).
 
 ## Arrancar
 
@@ -97,7 +146,7 @@ Configuración en `backend/.env` (copiad `backend/.env.example`). Al cambiarlo, 
 | [MyCarPlate](https://mycarplate.online/api) | Marca, modelo, año, combustible y color a partir de la matrícula | 100 consultas/mes |
 | [RegCheck](https://www.regcheck.org.uk) | Alternativa a MyCarPlate | 10 créditos; `5428GXS` es gratis para probar |
 | [Sketchfab](https://sketchfab.com/settings/password) | Modelo 3D real de cada coche (marca, modelo y año). Se elige solo si coincide claramente; en la web del taller se puede cambiar. Se descarga una vez a `backend/data/models3d/` y se optimiza (sin texturas, ~80.000 triángulos) con `backend/tools/optimize-glb.mjs`. Solo licencias Creative Commons: el autor y la licencia se muestran bajo el modelo | Gratis con cuenta (`SKETCHFAB_API_TOKEN`) |
-| [Google Gemini](https://aistudio.google.com/apikey) | N2: leer la medida y el DOT de la foto del flanco. Si un modelo está saturado se prueba el siguiente (`MODELS` en `ai_vision.py`) | Nivel gratuito de AI Studio |
+| [Google Gemini](https://aistudio.google.com/apikey) | Elegir el modelo 3D (`backend/model_match.py`): deduce generación y carrocería del coche y compara las miniaturas de Sketchfab con él (nota 0-10; ≥7 exacto, 5-6 «aproximado»). N2: leer la medida y el DOT de la foto del flanco. Si un modelo está saturado se prueba el siguiente (`MODELS` en `ai_vision.py`) | Nivel gratuito de AI Studio |
 
 Las consultas de matrícula se guardan en caché (tabla `plate_lookups`), así que cada matrícula solo gasta un crédito. La app solo consulta la API cuando la matrícula está completa.
 

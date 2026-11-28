@@ -21,15 +21,20 @@ from typing import Optional
 
 from PIL import Image, ImageOps
 
+import claude_cli
 import vehicle_lookup  # noqa: F401  (carga backend/.env)
 from n1_parser import parse_tyre_code
 
 API = "https://generativelanguage.googleapis.com/v1beta"
-TIMEOUT = 60
+TIMEOUT = 25  # si un modelo no responde en 25 s, se prueba el siguiente
 # Orden de preferencia. Si uno está saturado o retirado, se pasa al siguiente.
 # Primero los "lite" (más rápidos; leer texto no necesita más), después los grandes.
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest",
           "gemini-3.8-flash", "gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash"]
+# Leer el DOT (relieve pequeño, negro sobre negro) necesita el modelo grande: los "lite" lo pierden
+MODELS_ACCURATE = ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-flash-latest"]
+last_provider = None  # quién respondió la última consulta (para mostrarlo)
+_working_accurate: Optional[str] = None
 _working_model: Optional[str] = None  # último modelo que respondió bien
 
 
@@ -50,7 +55,15 @@ def _image_b64(path: Path, max_side: int = 1600) -> str:
 
 
 class _Retryable(VisionError):
-    """Modelo saturado, retirado o inexistente: probar con otro."""
+    """Modelo saturado, sin cuota, retirado o lento: probar con otro (y no volver a él durante `cooldown` s)."""
+
+    def __init__(self, msg, cooldown: float = 60):
+        super().__init__(msg)
+        self.cooldown = cooldown
+
+
+_cooldown_until: dict = {}  # modelo -> momento hasta el que no se usa (saturado o sin cuota)
+DEADLINE = 60  # segundos máximos por consulta, sumando todos los modelos probados
 
 
 def _post(url: str, body: dict) -> dict:
@@ -60,55 +73,117 @@ def _post(url: str, body: dict) -> dict:
             return json.loads(res.read())
     except urllib.error.HTTPError as e:
         try:
-            msg = json.loads(e.read())["error"]["message"]
+            err = json.loads(e.read())["error"]
+            msg = err["message"]
         except Exception:
-            msg = f"HTTP {e.code}"
-        if e.code in (404, 429, 500, 503) or "no longer available" in msg or "high demand" in msg:
-            raise _Retryable(f"Gemini: {msg}") from None
+            err, msg = {}, f"HTTP {e.code}"
+        if e.code == 429:
+            # Cuota agotada: Google dice cuándo se renueva (p. ej. "53517s" para la cuota diaria)
+            delay = next((x.get("retryDelay") for x in err.get("details", []) if x.get("retryDelay")), "60s")
+            raise _Retryable("Gemini: cuota agotada", cooldown=float(str(delay).rstrip("s") or 60)) from None
+        if e.code == 404 or "no longer available" in msg:
+            raise _Retryable(f"Gemini: {msg}", cooldown=24 * 3600) from None
+        if e.code in (500, 503) or "high demand" in msg:
+            raise _Retryable("Gemini: modelo saturado", cooldown=60) from None
         raise VisionError(f"Gemini: {msg}") from None
     except urllib.error.URLError as e:
+        if isinstance(e.reason, (TimeoutError, OSError)):
+            raise _Retryable(f"Gemini no responde ({e.reason})") from None
         raise VisionError(f"Sin conexión con Gemini: {e.reason}") from None
+    except (TimeoutError, OSError) as e:  # el modelo tarda demasiado: probar con el siguiente
+        raise _Retryable(f"Gemini no responde a tiempo ({e})") from None
 
 
-def _models() -> list:
+def _models(accurate: bool = False) -> list:
     if os.environ.get("GEMINI_MODEL"):
         return [os.environ["GEMINI_MODEL"]]
-    first = [_working_model] if _working_model else []
-    return first + [m for m in MODELS if m != _working_model]
+    chain, last_ok = (MODELS_ACCURATE, _working_accurate) if accurate else (MODELS, _working_model)
+    first = [last_ok] if last_ok else []
+    return first + [m for m in chain if m != last_ok]
 
 
-def _generate(body: dict) -> dict:
-    """Prueba los modelos en orden (2 vueltas con espera) hasta que uno responda."""
-    global _working_model
+def _generate(body: dict, accurate: bool = False) -> dict:
+    """Prueba los modelos en orden, una sola vuelta y como mucho DEADLINE segundos.
+
+    Los modelos saturados o sin cuota se saltan durante un tiempo, así una lectura nunca se queda
+    esperando minutos (antes podía tardar 14 min con todos los modelos saturados).
+    """
+    global _working_model, _working_accurate
     key = os.environ["GEMINI_API_KEY"]
-    last = None
-    for round_ in range(2):
-        for model in _models():
-            try:
-                data = _post(f"{API}/models/{model}:generateContent?key={key}", body)
+    start, last, tried = time.time(), None, []
+    for model in _models(accurate):
+        if _cooldown_until.get(model, 0) > time.time():
+            continue
+        if time.time() - start > DEADLINE:
+            break
+        tried.append(model)
+        try:
+            data = _post(f"{API}/models/{model}:generateContent?key={key}", body)
+            if accurate:
+                _working_accurate = model
+            else:
                 _working_model = model
-                return data
-            except _Retryable as e:
-                last = e
-        time.sleep(2 * (round_ + 1))
-    raise VisionError(f"{last} (probados: {', '.join(_models())})")
+            return data
+        except _Retryable as e:
+            last = e
+            _cooldown_until[model] = time.time() + e.cooldown
+    if not tried:
+        raise VisionError("La IA de Google está saturada o sin cuota en este momento. Reintenta en un minuto.")
+    raise VisionError(f"La IA no ha respondido ({last}). Reintenta en un minuto.")
 
 
-def _ask(prompt: str, image: Path, schema: dict, temperature: float = 0.1) -> dict:
+def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False) -> dict:
+    """Pregunta a la IA con 0..n imágenes (bytes JPEG/PNG o rutas) y respuesta JSON con esquema.
+
+    Orden: Gemini -> si falla, Claude Code en el ordenador (suscripción) -> si es una lectura que
+    exige precisión y Claude tampoco responde, los Gemini "lite" como último recurso.
+    """
+    global last_provider
+    if not configured() and claude_cli.available():
+        last_provider = "claude"
+        try:
+            return claude_cli.ask_json(prompt, images, schema)
+        except claude_cli.ClaudeError as e:
+            raise VisionError(str(e)) from None
+    try:
+        result = _ask_gemini(prompt, images, schema, temperature, accurate)
+        last_provider = "gemini"
+        return result
+    except VisionError as gemini_error:
+        if claude_cli.available():
+            try:
+                result = claude_cli.ask_json(prompt, images, schema)
+                last_provider = "claude"
+                return result
+            except claude_cli.ClaudeError:
+                pass
+        if accurate:  # último recurso: un modelo lite (lee peor el DOT, pero algo devuelve)
+            result = _ask_gemini(prompt, images, schema, temperature, accurate=False)
+            last_provider = "gemini-lite"
+            return result
+        raise gemini_error
+
+
+def _ask_gemini(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False) -> dict:
     if not configured():
         raise VisionError("Falta GEMINI_API_KEY en backend/.env")
+    parts = []
+    for img in images:
+        if isinstance(img, (str, Path)):
+            data = _image_b64(Path(img))
+        else:
+            data = base64.b64encode(img).decode()
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": data}})
+    parts.append({"text": prompt})
     body = {
-        "contents": [{"parts": [
-            {"inline_data": {"mime_type": "image/jpeg", "data": _image_b64(image)}},
-            {"text": prompt},
-        ]}],
+        "contents": [{"parts": parts}],
         "generationConfig": {
             "temperature": temperature,
             "responseMimeType": "application/json",
             "responseSchema": schema,
         },
     }
-    data = _generate(body)
+    data = _generate(body, accurate=accurate)
     try:
         text = data["candidates"][0]["content"]["parts"][0]["text"]
         return json.loads(text)
@@ -116,63 +191,168 @@ def _ask(prompt: str, image: Path, schema: dict, temperature: float = 0.1) -> di
         raise VisionError("Gemini no ha devuelto una respuesta válida") from None
 
 
+def _ask(prompt: str, image: Path, schema: dict, temperature: float = 0.1, accurate: bool = False) -> dict:
+    return ask_json(prompt, [image], schema, temperature, accurate=accurate)
+
+
 # ---------------- N2: leer el flanco ----------------
 
 SIDEWALL_PROMPT = """Eres un experto en neumáticos. La foto muestra el flanco de un neumático.
-Transcribe EXACTAMENTE lo que está grabado en relieve (texto negro sobre negro, puede estar curvado).
+El texto está en relieve (negro sobre negro) y puede estar curvado. Transcribe EXACTAMENTE:
 
-Necesito:
-- size_code: la medida completa tal cual aparece, p. ej. "205/55 R16 91V" o "225/45 ZR17 94Y XL".
-- dot_code: el código DOT completo, p. ej. "DOT 4B2X 3423" (los 4 últimos dígitos son semana y año).
-- raw_text: todo el texto legible que veas, separado por espacios.
-- readable: false si la foto no permite leer la medida.
+- size_code: la medida, p. ej. "205/55 R16 91V" o "225/45 ZR17 94Y XL".
+- dot_code: el código DOT. Empieza por las letras DOT seguidas de códigos de fábrica, y TERMINA con
+  4 cifras dentro de un óvalo o recuadro: semana (2 cifras) + año (2 cifras), p. ej. "DOT 4B2X 3423"
+  = semana 34 de 2023. Esas 4 cifras son lo más importante: búscalas aunque estén separadas del resto.
+  Si no ves las 4 cifras de la fecha, devuelve lo que se lea y pon dot_date vacío.
+- dot_date: SOLO las 4 cifras de la fecha (p. ej. "3423"), o vacío si no se leen con seguridad.
+- brand: el fabricante del neumático (Michelin, Bridgestone, Continental, Goodyear, Pirelli...), por el texto
+  o por el logotipo. Vacío si no se ve.
+- tyre_model: el nombre del modelo del neumático tal como aparece (p. ej. "Turanza T005", "Primacy 4",
+  "EfficientGrip Performance", "PremiumContact 6"). Vacío si no se ve. No es el modelo del coche.
+- raw_text: todo el texto legible, separado por espacios.
+- readable: false si no se lee la medida.
 
-No inventes caracteres. Si un carácter no se lee, déjalo fuera. Si no aparece el DOT, deja dot_code vacío."""
+No inventes caracteres: si un carácter no se lee con seguridad, déjalo fuera."""
 
 SIDEWALL_SCHEMA = {
     "type": "OBJECT",
     "properties": {
         "size_code": {"type": "STRING"},
         "dot_code": {"type": "STRING"},
+        "dot_date": {"type": "STRING", "description": "4 cifras semana+año o vacío"},
+        "brand": {"type": "STRING", "description": "fabricante del neumático o vacío"},
+        "tyre_model": {"type": "STRING", "description": "modelo del neumático o vacío"},
         "raw_text": {"type": "STRING"},
         "readable": {"type": "BOOLEAN"},
     },
-    "required": ["size_code", "dot_code", "raw_text", "readable"],
+    "required": ["size_code", "dot_code", "dot_date", "raw_text", "readable"],
 }
 
-FIELDS_VOTE = ("width_mm", "aspect_pct", "rim_in", "load_index", "speed_symbol", "dot_week", "dot_year")
+SIZE_FIELDS = ("width_mm", "aspect_pct", "rim_in", "load_index", "speed_symbol")
+
+
+def _dot_date(*texts) -> Optional[str]:
+    """Busca la fecha DOT (semana + año, 4 cifras) aunque no aparezca la palabra 'DOT'."""
+    import datetime
+    import re as _re
+    this_year = datetime.date.today().year % 100
+    for text in texts:
+        for m in reversed(_re.findall(r"(?<!\d)(\d{4})(?!\d)", text or "")):
+            week, yy = int(m[:2]), int(m[2:])
+            if 1 <= week <= 53 and yy <= this_year and yy >= this_year - 25:
+                return m
+    return None
+
+
+def normalize_brand(name):
+    """'BRIDGESTONE' -> 'Bridgestone'; marcas conocidas con su grafía (BFGoodrich, GT Radial...)."""
+    from n1_parser import BRANDS
+    n = " ".join((name or "").split())
+    if not n:
+        return None
+    low = n.lower().replace("-", " ")
+    for b in BRANDS:
+        if b.lower() == low or b.lower().replace(" ", "") == low.replace(" ", ""):
+            return b
+    return n.title() if n.isupper() or n.islower() else n
+
+
+def clean_tyre_model(name):
+    """Nombre del modelo de neumático con mayúsculas razonables: 'TURANZA T005' -> 'Turanza T005'."""
+    n = " ".join((name or "").split()).strip(" .,-")
+    if not n or len(n) > 40:
+        return None
+    if n.isupper():  # en el flanco suele ir todo en mayúsculas: dejar códigos (T005, 4, RFT) tal cual
+        n = " ".join(w if any(ch.isdigit() for ch in w) or len(w) <= 2 else w.title() for w in n.split())
+    return n
+
+
+def _vote(values):
+    vals = [v for v in values if v]
+    if not vals:
+        return None
+    counts = Counter(v.lower() for v in vals)
+    top = counts.most_common(1)[0][0]
+    return next(v for v in vals if v.lower() == top)
 
 
 def read_sidewall(image: Path, attempts: int = 3) -> dict:
-    """Lee el flanco varias veces, descarta lecturas inválidas y vota campo a campo."""
-    readings = []
+    """Lee el flanco varias veces y vota la medida y la fecha DOT por separado.
+
+    La medida se acepta con la lectura más repetida. La fecha DOT solo si dos lecturas coinciden
+    (o si solo una la ve y las demás no ven nada); si cada lectura dice una fecha distinta, se marca
+    como dudosa y no se usa para calcular la antigüedad.
+    """
+    sizes, dots, raws, dot_texts, brands, models = [], [], [], [], [], []
     for i in range(attempts):
-        r = _ask(SIDEWALL_PROMPT, image, SIDEWALL_SCHEMA, temperature=0.1 + 0.3 * i)
-        if not r.get("readable") and not r.get("size_code"):
-            continue
-        text = " ".join(x for x in (r.get("size_code"), r.get("dot_code")) if x)
-        parsed = parse_tyre_code(text)
-        parsed["ai_raw"] = r.get("raw_text")
-        readings.append(parsed)
-        if i == 0 and parsed["valid"] and parsed.get("dot_year"):
-            break  # primera lectura completa y válida: no gastamos más llamadas
+        r = _ask(SIDEWALL_PROMPT, image, SIDEWALL_SCHEMA, temperature=0.1 + 0.3 * i, accurate=True)
+        if r.get("size_code"):
+            p = parse_tyre_code(r["size_code"])
+            if p.get("width_mm"):
+                sizes.append(p)
+        # Fecha DOT: del campo dedicado; si no, del texto leído (a veces la ve pero no la separa).
+        # Una fecha suelta no basta: tiene que coincidir en dos lecturas (ver la votación más abajo).
+        d = _dot_date(r.get("dot_date"), r.get("dot_code")) or _dot_date(r.get("raw_text"))
+        dots.append(d)
+        raws.append(r.get("raw_text") or "")
+        dot_texts.append(r.get("dot_code") or "")
+        brands.append(normalize_brand(r.get("brand")))
+        models.append(clean_tyre_model(r.get("tyre_model")))
+        # Parar cuando dos lecturas seguidas coinciden en medida y fecha (no fiarse de una sola)
+        if i >= 1 and d and dots[-2] == d and len(sizes) >= 2 and \
+                all(sizes[-1].get(f) == sizes[-2].get(f) for f in SIZE_FIELDS):
+            break
 
-    if not readings:
-        return {"valid": False, "errors": ["No se lee el código en la foto. Repite la foto más cerca y con flash."],
-                "source": "ia", "readings": 0}
+    if not sizes:
+        return {"valid": False, "errors": ["No se lee la medida en la foto. Repite la foto más cerca y con flash."],
+                "source": "ia", "readings": len(dots)}
 
-    valid = [r for r in readings if r["valid"]] or readings
-    best = Counter(r["raw"] for r in valid).most_common(1)[0][0]
-    result = dict(next(r for r in valid if r["raw"] == best))
-    agreement = {}
-    for f in FIELDS_VOTE:
-        values = [r.get(f) for r in valid if r.get(f) is not None]
-        if values:
-            value, n = Counter(values).most_common(1)[0]
-            agreement[f] = round(n / len(values), 2)
-    result["confidence"] = round(sum(agreement.values()) / len(agreement), 2) if agreement else 0
-    result["source"] = "ia"
-    result["readings"] = len(readings)
+    # Medida: la lectura válida más repetida
+    valid = [p for p in sizes if p["valid"]] or sizes
+    key = lambda p: tuple(p.get(f) for f in SIZE_FIELDS)
+    best_key = Counter(key(p) for p in valid).most_common(1)[0][0]
+    best = next(p for p in valid if key(p) == best_key)
+    size_conf = sum(1 for p in valid if key(p) == best_key) / len(valid)
+
+    # Fecha DOT: votación aparte
+    seen = [d for d in dots if d]
+    dot, dot_status = None, "not_found"
+    if seen:
+        value, n = Counter(seen).most_common(1)[0]
+        if n >= 2:
+            dot, dot_status = value, "ok"
+        elif len(seen) == 1:
+            dot, dot_status = value, "single"  # solo una lectura la vio: se usa, pero menos fiable
+        else:
+            dot_status = "doubtful"  # cada lectura dice una cosa
+
+    text = best["raw"] + (f" DOT {dot}" if dot else "")
+    result = parse_tyre_code(text)
+    # Marca y modelo del neumático: lo que la IA dice expresamente (votado) y, si no, lo que aparece en el texto
+    brand = _vote(brands) or next((b for b in (parse_tyre_code(t).get("brand") for t in raws) if b), None)
+    tyre_model = _vote(models)
+    dot_full = None
+    if dot:
+        with_date = [t for t in dot_texts if dot in t.replace(" ", "")]
+        if with_date:
+            full = parse_tyre_code(Counter(with_date).most_common(1)[0][0] if with_date[0].upper().startswith("DOT")
+                                   else "DOT " + Counter(with_date).most_common(1)[0][0])
+            dot_full, result["dot_plant"] = full.get("dot_full"), full.get("dot_plant")
+    result.update({
+        "brand": brand,
+        "tyre_model": tyre_model,
+        "dot_full": dot_full,
+        "model": _working_accurate if last_provider == "gemini" else last_provider,
+        "source": "ia",
+        "readings": len(dots),
+        "confidence": round(size_conf, 2),
+        "dot_status": dot_status,
+        "dot_candidates": seen,
+        "ai_raw": max(raws, key=len),
+    })
+    if dot_status == "doubtful":
+        result["errors"] = result.get("errors", []) + ["La fecha DOT no se lee con claridad: haz una foto más cerca del óvalo del DOT."]
     return result
 
 
@@ -215,3 +395,27 @@ def estimate_tread(image: Path) -> dict:
         "notes": r.get("notes"),
         "source": "ia_estimate",
     }
+
+
+# ---------------- Matrícula desde una foto ----------------
+
+PLATE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "plate": {"type": "STRING", "description": "matrícula sin espacios ni guiones, p. ej. 1234BCD"},
+        "visible": {"type": "BOOLEAN"},
+    },
+    "required": ["plate", "visible"],
+}
+
+
+def read_plate(image: Path) -> Optional[str]:
+    """Lee la matrícula española de la foto del coche. None si no se ve."""
+    import re as _re
+    r = _ask("La foto muestra un coche o su matrícula. Transcribe la matrícula española EXACTAMENTE (formato actual "
+             "'1234 BCD' o antiguo provincial 'L 1234 AB'). Devuélvela sin espacios ni guiones. Si no se ve, visible=false.",
+             image, PLATE_SCHEMA)
+    plate = _re.sub(r"[^A-Z0-9]", "", (r.get("plate") or "").upper())
+    if not r.get("visible") or not plate:
+        return None
+    return plate

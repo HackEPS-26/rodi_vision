@@ -71,6 +71,19 @@ export const api = {
     form.append("photo", await shrink(file));
     return request(`/api/inspections/${id}/size/${axle}`, { method: "POST", body: form });
   },
+  // Lee la matrícula de una foto (para no tener que escribirla)
+  readPlate: async (file) => {
+    const form = new FormData();
+    form.append("photo", await shrink(file, 1600));
+    return request("/api/read-plate", { method: "POST", body: form });
+  },
+  // Fecha DOT escrita por el mecánico (4 cifras) si la IA no la ha leído
+  setDot: (id, axle, dot) =>
+    request(`/api/inspections/${id}/size/${axle}/dot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dot }),
+    }),
   reanalyzeSize: (id, axle) => request(`/api/inspections/${id}/size/${axle}/analyze`, { method: "POST" }),
   deleteSize: (id, axle) => request(`/api/inspections/${id}/size/${axle}`, { method: "DELETE" }),
   uploadVideo: (id, video) => {
