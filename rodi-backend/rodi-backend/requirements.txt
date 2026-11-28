@@ -1,8 +1,0 @@
-fastapi
-uvicorn[standard]
-python-multipart
-pydantic>=2
-python-dotenv
-opencv-python-headless
-numpy
-anthropic
