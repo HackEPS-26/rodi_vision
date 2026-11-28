@@ -743,7 +743,9 @@ def read_plate_photo(photo: UploadFile = File(...)):
 @app.get("/api/status")
 def status():
     """Qué servicios externos están configurados."""
-    return {"vision": ai_vision.configured(), "plate_lookup": available_provider()}
+    import claude_cli
+    return {"vision": ai_vision.configured() or claude_cli.available(), "plate_lookup": available_provider(),
+            "claude_fallback": claude_cli.status()}
 
 
 @app.post("/api/inspections/{inspection_id}/video")

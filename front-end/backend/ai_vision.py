@@ -21,6 +21,7 @@ from typing import Optional
 
 from PIL import Image, ImageOps
 
+import claude_cli
 import vehicle_lookup  # noqa: F401  (carga backend/.env)
 from n1_parser import parse_tyre_code
 
@@ -31,8 +32,8 @@ TIMEOUT = 25  # si un modelo no responde en 25 s, se prueba el siguiente
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest",
           "gemini-3.8-flash", "gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash"]
 # Leer el DOT (relieve pequeño, negro sobre negro) necesita el modelo grande: los "lite" lo pierden
-MODELS_ACCURATE = ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-flash-latest",
-                   "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+MODELS_ACCURATE = ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-flash-latest"]
+last_provider = None  # quién respondió la última consulta (para mostrarlo)
 _working_accurate: Optional[str] = None
 _working_model: Optional[str] = None  # último modelo que respondió bien
 
@@ -132,7 +133,38 @@ def _generate(body: dict, accurate: bool = False) -> dict:
 
 
 def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False) -> dict:
-    """Pregunta a Gemini con 0..n imágenes (bytes JPEG/PNG o rutas) y respuesta JSON con esquema."""
+    """Pregunta a la IA con 0..n imágenes (bytes JPEG/PNG o rutas) y respuesta JSON con esquema.
+
+    Orden: Gemini -> si falla, Claude Code en el ordenador (suscripción) -> si es una lectura que
+    exige precisión y Claude tampoco responde, los Gemini "lite" como último recurso.
+    """
+    global last_provider
+    if not configured() and claude_cli.available():
+        last_provider = "claude"
+        try:
+            return claude_cli.ask_json(prompt, images, schema)
+        except claude_cli.ClaudeError as e:
+            raise VisionError(str(e)) from None
+    try:
+        result = _ask_gemini(prompt, images, schema, temperature, accurate)
+        last_provider = "gemini"
+        return result
+    except VisionError as gemini_error:
+        if claude_cli.available():
+            try:
+                result = claude_cli.ask_json(prompt, images, schema)
+                last_provider = "claude"
+                return result
+            except claude_cli.ClaudeError:
+                pass
+        if accurate:  # último recurso: un modelo lite (lee peor el DOT, pero algo devuelve)
+            result = _ask_gemini(prompt, images, schema, temperature, accurate=False)
+            last_provider = "gemini-lite"
+            return result
+        raise gemini_error
+
+
+def _ask_gemini(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False) -> dict:
     if not configured():
         raise VisionError("Falta GEMINI_API_KEY en backend/.env")
     parts = []
