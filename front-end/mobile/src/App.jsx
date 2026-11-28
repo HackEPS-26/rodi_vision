@@ -135,6 +135,21 @@ export default function App() {
   const inFlow = inspection && ["sizes", "wear", "video"].includes(screen);
   const car = inFlow ? inspectionCar(inspection, screen) : null;
 
+  // El modelo 3D real se busca en segundo plano al dar de alta el coche: esperar a que llegue
+  const m3 = vehicle?.model3d?.status;
+  const waiting3d = !!(inFlow && vehicle && (!vehicle.model3d || m3 === "searching" || m3 === "downloading"));
+  useEffect(() => {
+    if (!waiting3d || !inspection) return;
+    const plate = inspection.plate;
+    let tries = 0;
+    const t = setInterval(() => {
+      if (++tries > 20) return clearInterval(t); // ~50 s como máximo
+      api.lookup(plate, false).then((r) => r.known && setVehicle(r.known), () => {});
+    }, 2500);
+    return () => clearInterval(t);
+  }, [waiting3d, inspection?.plate]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (car && (m3 === "searching" || m3 === "downloading")) car.hud = `${car.hud} · cargando modelo 3D`;
+
   return (
     <div className="app">
       <header className="topbar">

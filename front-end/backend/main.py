@@ -307,7 +307,7 @@ def update_vehicle(plate: str, body: VehicleIn, background: BackgroundTasks):
     # Si cambia el coche (marca/modelo) y el modelo 3D se eligió solo, buscar otro
     if (row["brand"], row["model"]) != (body.brand, body.model):
         old = json.loads(row["model3d"]) if row["model3d"] else {}
-        if not old or old.get("auto"):
+        if not old or old.get("auto") or old.get("status") in ("none", "error"):
             _set_model3d(row["plate"], None)
             background.add_task(model3d_auto_job, row["plate"])
     return get_vehicle(row["plate"])
@@ -584,13 +584,17 @@ def model3d_auto_job(plate: str) -> None:
         row = c.execute("SELECT brand, model, year, model3d FROM vehicles WHERE plate = ?", (plate,)).fetchone()
     if not row or row["model3d"] or not row["brand"] or not row["model"]:
         return
+    _set_model3d(plate, {"status": "searching", "auto": True})
     try:
         cands = model3d_candidates(row["brand"], row["model"], row["year"])
-    except sketchfab.SketchfabError:
+    except sketchfab.SketchfabError as e:
+        _set_model3d(plate, {"status": "error", "error": str(e), "auto": True})
         return
     if cands and cands[0]["score"] >= AUTO_MIN_SCORE:
         _set_model3d(plate, {**cands[0], "status": "downloading", "auto": True})
         model3d_download_job(plate, cands[0], auto=True)
+    else:
+        _set_model3d(plate, {"status": "none", "auto": True})  # sin coincidencia clara: genérico
 
 
 @app.get("/api/vehicles/{plate}/model3d/candidates")
@@ -602,6 +606,14 @@ def get_model3d_candidates(plate: str):
         return model3d_candidates(row["brand"], row["model"], row["year"])
     except sketchfab.SketchfabError as e:
         raise HTTPException(502, str(e))
+
+
+@app.post("/api/vehicles/{plate}/model3d/auto")
+def auto_model3d(plate: str, background: BackgroundTasks):
+    row = get_vehicle_row(plate)
+    _set_model3d(row["plate"], None)
+    background.add_task(model3d_auto_job, row["plate"])
+    return get_vehicle(row["plate"])
 
 
 class Model3DChoice(BaseModel):

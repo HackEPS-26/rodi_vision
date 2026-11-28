@@ -161,7 +161,7 @@ h2 { margin: 8px 0 0; font-size: 1.1rem; }
 /* ---- coche 3D ---- */
 .car3d-wrap {
   border-radius: 18px; overflow: hidden; flex: none;
-  box-shadow: 0 10px 30px rgba(4, 20, 32, .35), inset 0 0 0 1px rgba(90, 209, 255, .25);
+  box-shadow: 0 10px 30px rgba(20, 20, 24, .35), inset 0 0 0 1px rgba(255, 200, 0, .3);
 }
 .content > .car3d-wrap { margin-bottom: 14px; }
 

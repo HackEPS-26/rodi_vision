@@ -100,7 +100,8 @@ def _score(m: dict, brand: str, model: str, year: Optional[int]) -> Optional[flo
         score -= 3
     matched = sum(1 for t in mtoks if t in toks)
     score += 3 * matched - (2 if mtoks and matched == 0 else 0)
-    if any(w in name for w in BAD_WORDS):
+    # Palabras completas: "toy" no debe penalizar a "Toyota", ni "rim" a "trim"
+    if any(re.search(rf"(^|[^a-z0-9]){re.escape(w)}($|[^a-z0-9])", name) for w in BAD_WORDS):
         score -= 4
     years = [int(y) for y in re.findall(r"(?:19|20)\d{2}", name)]
     if year and years:

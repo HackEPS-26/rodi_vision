@@ -18,16 +18,18 @@ import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer
 
 export const BODY_TYPES = ["hatchback-sports", "sedan", "sedan-sports", "suv", "suv-luxury", "van"];
 
+// Colores de Rodi Motor Services: amarillo sobre gris antracita
+export const RODI_YELLOW = "#ffc800";
 export const STATUS_COLORS = {
   ok: "#2ee6a0",
-  plan: "#ffd23f",
+  plan: "#ffe14d",
   change: "#ff8a3d",
   illegal: "#ff4d5e",
-  done: "#7fe7ff", // foto hecha, sin estado todavía
-  pending: "#2b5f7a", // sin foto
+  done: "#ffffff", // foto hecha, sin estado todavía
+  pending: "#6b6d73", // sin foto
 };
 
-const HOLO = new THREE.Color("#5ad1ff");
+const HOLO = new THREE.Color(RODI_YELLOW);
 const WHEELS = {
   front_left: "wheel-front-left",
   front_right: "wheel-front-right",
@@ -44,26 +46,26 @@ function injectCss() {
   const css = document.createElement("style");
   css.textContent = `
   .car3d { position: relative; width: 100%; height: 100%; overflow: hidden; touch-action: pan-y;
-    background: radial-gradient(120% 90% at 50% 70%, #0d2a3a 0%, #071521 55%, #040b12 100%); }
+    background: radial-gradient(120% 90% at 50% 72%, #3a3c42 0%, #26282d 52%, #17181b 100%); }
   .car3d canvas { display: block; }
   .car3d-labels { position: absolute; inset: 0; pointer-events: none; }
-  .car3d-tag { font: 600 11px/1.2 ui-monospace, Menlo, monospace; color: #dff7ff; padding: 3px 7px;
-    border: 1px solid currentColor; border-radius: 6px; background: rgba(4, 16, 26, .72);
+  .car3d-tag { font: 600 11px/1.2 ui-monospace, Menlo, monospace; color: #fff; padding: 3px 7px;
+    border: 1px solid currentColor; border-radius: 6px; background: rgba(22, 23, 26, .8);
     white-space: nowrap; letter-spacing: .03em; transform: translateY(-14px); backdrop-filter: blur(2px); }
   .car3d-tag b { font-weight: 800; }
-  .car3d-size { font: 800 13px/1 ui-monospace, Menlo, monospace; color: #7fe7ff; letter-spacing: .08em;
-    padding: 6px 10px; border: 1px solid #7fe7ff; border-radius: 8px; background: rgba(4,16,26,.78);
-    box-shadow: 0 0 18px rgba(90,209,255,.35); }
+  .car3d-size { font: 800 13px/1 ui-monospace, Menlo, monospace; color: #1d1f24; letter-spacing: .08em;
+    padding: 6px 10px; border-radius: 8px; background: #ffc800;
+    box-shadow: 0 0 22px rgba(255,200,0,.45); }
   .car3d-pin { width: 14px; height: 14px; border-radius: 50%; background: #ff4d5e; border: 2px solid #fff;
     box-shadow: 0 0 0 4px rgba(255,77,94,.35), 0 0 16px #ff4d5e; animation: car3dPulse 1.6s infinite; }
   .car3d-pin span { position: absolute; left: 18px; top: -4px; font: 600 11px/1.2 system-ui, sans-serif; color: #fff;
-    background: rgba(4,16,26,.8); padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
+    background: rgba(22,23,26,.85); padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
   .car3d-credit { position: absolute; right: 8px; bottom: 6px; left: 8px; text-align: right; font: 500 9px/1.25 system-ui, sans-serif;
-    color: rgba(190, 230, 255, .55); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    color: rgba(255, 255, 255, .45); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .car3d-hud { position: absolute; left: 12px; top: 10px; font: 700 10px/1.3 ui-monospace, Menlo, monospace;
-    color: #5ad1ff; letter-spacing: .14em; text-transform: uppercase; opacity: .85; pointer-events: none; }
-  .car3d-hud i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #5ad1ff;
-    margin-right: 6px; box-shadow: 0 0 8px #5ad1ff; animation: car3dBlink 1s infinite; }
+    color: #ffc800; letter-spacing: .14em; text-transform: uppercase; opacity: .85; pointer-events: none; }
+  .car3d-hud i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ffc800;
+    margin-right: 6px; box-shadow: 0 0 8px #ffc800; animation: car3dBlink 1s infinite; }
   @keyframes car3dPulse { 50% { box-shadow: 0 0 0 9px rgba(255,77,94,0), 0 0 22px #ff4d5e; } }
   @keyframes car3dBlink { 50% { opacity: .2; } }
   @media (prefers-reduced-motion: reduce) { .car3d-pin, .car3d-hud i { animation: none; } }`;
@@ -107,7 +109,7 @@ function holoMaterial(color) {
         float revealed = smoothstep(uReveal - 0.02, uReveal + 0.02, vWorld.z);
         float band = (1.0 - smoothstep(0.0, 0.07, abs(vWorld.z - uReveal))) * uBand;
         vec3 base = mix(uColor, uTint, uTintAmount);
-        vec3 col = base * (0.35 + fres * 1.4) + vec3(1.0) * fres * 0.25 + base * lines + vec3(0.7, 0.95, 1.0) * band * 1.6;
+        vec3 col = base * (0.35 + fres * 1.4) + vec3(1.0) * fres * 0.25 + base * lines + vec3(1.0, 0.93, 0.6) * band * 1.6;
         float alpha = (0.07 + fres * 0.85 + lines) * mix(0.18, 1.0, revealed) + band * 0.9;
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0) * uOpacity);
       }`,
@@ -137,9 +139,9 @@ function beamTexture() {
   c.width = c.height = 128;
   const g = c.getContext("2d");
   const v = g.createLinearGradient(0, 0, 0, 128);
-  v.addColorStop(0, "rgba(120,225,255,0)");
-  v.addColorStop(0.75, "rgba(140,230,255,.55)");
-  v.addColorStop(1, "rgba(200,245,255,.95)");
+  v.addColorStop(0, "rgba(255,200,0,0)");
+  v.addColorStop(0.75, "rgba(255,205,40,.5)");
+  v.addColorStop(1, "rgba(255,240,170,.95)");
   g.fillStyle = v;
   g.fillRect(0, 0, 128, 128);
   g.globalCompositeOperation = "destination-in";
@@ -210,13 +212,13 @@ export function createCarViewer(container, options = {}) {
   controls.target.set(0, 0.45, 0);
 
   // Suelo: rejilla polar + halo
-  const grid = new THREE.PolarGridHelper(2.6, 24, 7, 96, 0x1d6d8f, 0x123f55);
+  const grid = new THREE.PolarGridHelper(2.6, 24, 7, 96, 0x6a5a1e, 0x45474d);
   grid.material.transparent = true;
   grid.material.opacity = 0.55;
   scene.add(grid);
   const halo = new THREE.Mesh(
     new THREE.CircleGeometry(2.4, 64),
-    new THREE.MeshBasicMaterial({ map: GLOW, color: 0x1fa6d8, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }),
+    new THREE.MeshBasicMaterial({ map: GLOW, color: 0xffb400, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }),
   );
   halo.rotation.x = -Math.PI / 2;
   halo.position.y = 0.002;
@@ -488,7 +490,7 @@ export function createCarViewer(container, options = {}) {
       if (!m.uniforms) continue;
       if (tint) m.uniforms.uTint.value.copy(tint);
       // Colores muy oscuros o muy claros apenas tiñen: el holograma manda
-      m.uniforms.uTintAmount.value = tint ? 0.35 : 0;
+      m.uniforms.uTintAmount.value = 0; // estilo Rodi: el coche siempre en amarillo
     }
   }
 
@@ -635,7 +637,7 @@ export function createCarViewer(container, options = {}) {
       w.glow.material.opacity = w.ring.userData.on ? 0.55 * pulse : 0.08;
       w.ring.scale.setScalar(w.ring.userData.on ? 1 + (reduceMotion ? 0 : Math.sin(t * 3) * 0.08) : 1);
     }
-    halo.material.opacity = 0.28 + (reduceMotion ? 0 : Math.sin(t * 1.3) * 0.06);
+    halo.material.opacity = 0.18 + (reduceMotion ? 0 : Math.sin(t * 1.3) * 0.04);
     if (state.car) placeWheelExtras();
 
     controls.update();
