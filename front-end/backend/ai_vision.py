@@ -206,6 +206,10 @@ El texto está en relieve (negro sobre negro) y puede estar curvado. Transcribe 
   = semana 34 de 2023. Esas 4 cifras son lo más importante: búscalas aunque estén separadas del resto.
   Si no ves las 4 cifras de la fecha, devuelve lo que se lea y pon dot_date vacío.
 - dot_date: SOLO las 4 cifras de la fecha (p. ej. "3423"), o vacío si no se leen con seguridad.
+- brand: el fabricante del neumático (Michelin, Bridgestone, Continental, Goodyear, Pirelli...), por el texto
+  o por el logotipo. Vacío si no se ve.
+- tyre_model: el nombre del modelo del neumático tal como aparece (p. ej. "Turanza T005", "Primacy 4",
+  "EfficientGrip Performance", "PremiumContact 6"). Vacío si no se ve. No es el modelo del coche.
 - raw_text: todo el texto legible, separado por espacios.
 - readable: false si no se lee la medida.
 
@@ -217,6 +221,8 @@ SIDEWALL_SCHEMA = {
         "size_code": {"type": "STRING"},
         "dot_code": {"type": "STRING"},
         "dot_date": {"type": "STRING", "description": "4 cifras semana+año o vacío"},
+        "brand": {"type": "STRING", "description": "fabricante del neumático o vacío"},
+        "tyre_model": {"type": "STRING", "description": "modelo del neumático o vacío"},
         "raw_text": {"type": "STRING"},
         "readable": {"type": "BOOLEAN"},
     },
@@ -239,6 +245,38 @@ def _dot_date(*texts) -> Optional[str]:
     return None
 
 
+def normalize_brand(name):
+    """'BRIDGESTONE' -> 'Bridgestone'; marcas conocidas con su grafía (BFGoodrich, GT Radial...)."""
+    from n1_parser import BRANDS
+    n = " ".join((name or "").split())
+    if not n:
+        return None
+    low = n.lower().replace("-", " ")
+    for b in BRANDS:
+        if b.lower() == low or b.lower().replace(" ", "") == low.replace(" ", ""):
+            return b
+    return n.title() if n.isupper() or n.islower() else n
+
+
+def clean_tyre_model(name):
+    """Nombre del modelo de neumático con mayúsculas razonables: 'TURANZA T005' -> 'Turanza T005'."""
+    n = " ".join((name or "").split()).strip(" .,-")
+    if not n or len(n) > 40:
+        return None
+    if n.isupper():  # en el flanco suele ir todo en mayúsculas: dejar códigos (T005, 4, RFT) tal cual
+        n = " ".join(w if any(ch.isdigit() for ch in w) or len(w) <= 2 else w.title() for w in n.split())
+    return n
+
+
+def _vote(values):
+    vals = [v for v in values if v]
+    if not vals:
+        return None
+    counts = Counter(v.lower() for v in vals)
+    top = counts.most_common(1)[0][0]
+    return next(v for v in vals if v.lower() == top)
+
+
 def read_sidewall(image: Path, attempts: int = 3) -> dict:
     """Lee el flanco varias veces y vota la medida y la fecha DOT por separado.
 
@@ -246,7 +284,7 @@ def read_sidewall(image: Path, attempts: int = 3) -> dict:
     (o si solo una la ve y las demás no ven nada); si cada lectura dice una fecha distinta, se marca
     como dudosa y no se usa para calcular la antigüedad.
     """
-    sizes, dots, raws, dot_texts = [], [], [], []
+    sizes, dots, raws, dot_texts, brands, models = [], [], [], [], [], []
     for i in range(attempts):
         r = _ask(SIDEWALL_PROMPT, image, SIDEWALL_SCHEMA, temperature=0.1 + 0.3 * i, accurate=True)
         if r.get("size_code"):
@@ -259,6 +297,8 @@ def read_sidewall(image: Path, attempts: int = 3) -> dict:
         dots.append(d)
         raws.append(r.get("raw_text") or "")
         dot_texts.append(r.get("dot_code") or "")
+        brands.append(normalize_brand(r.get("brand")))
+        models.append(clean_tyre_model(r.get("tyre_model")))
         # Parar cuando dos lecturas seguidas coinciden en medida y fecha (no fiarse de una sola)
         if i >= 1 and d and dots[-2] == d and len(sizes) >= 2 and \
                 all(sizes[-1].get(f) == sizes[-2].get(f) for f in SIZE_FIELDS):
@@ -289,8 +329,9 @@ def read_sidewall(image: Path, attempts: int = 3) -> dict:
 
     text = best["raw"] + (f" DOT {dot}" if dot else "")
     result = parse_tyre_code(text)
-    # Marca y código DOT completo a partir del texto leído
-    brand = next((b for b in (parse_tyre_code(t).get("brand") for t in raws + [best["raw"]]) if b), None)
+    # Marca y modelo del neumático: lo que la IA dice expresamente (votado) y, si no, lo que aparece en el texto
+    brand = _vote(brands) or next((b for b in (parse_tyre_code(t).get("brand") for t in raws) if b), None)
+    tyre_model = _vote(models)
     dot_full = None
     if dot:
         with_date = [t for t in dot_texts if dot in t.replace(" ", "")]
@@ -300,6 +341,7 @@ def read_sidewall(image: Path, attempts: int = 3) -> dict:
             dot_full, result["dot_plant"] = full.get("dot_full"), full.get("dot_plant")
     result.update({
         "brand": brand,
+        "tyre_model": tyre_model,
         "dot_full": dot_full,
         "model": _working_accurate if last_provider == "gemini" else last_provider,
         "source": "ia",

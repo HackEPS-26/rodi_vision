@@ -235,3 +235,6 @@ h2 { margin: 6px 0 0; font-size: 1.05rem; color: var(--muted); text-transform: u
 .dot-row { display: flex; gap: 8px; }
 .dot-field { flex: 1; font-family: ui-monospace, Menlo, monospace; font-size: 1.5rem; font-weight: 800; letter-spacing: .2em; text-align: center; }
 .dot-row .btn { min-width: 110px; }
+
+.tyre-name { font-size: 1.05rem; color: var(--fg); }
+.tyre-name b { text-transform: uppercase; letter-spacing: .04em; }

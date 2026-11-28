@@ -40,7 +40,7 @@ sys.path.insert(0, str(HERE))
 from n1_parser import parse_tyre_code  # noqa: E402
 
 SCHEMA_ID = "rodi-vision/tyre-reading"
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"  # 1.1: result.tyre.model (modelo del neumático)
 ENGINE_VERSION = "0.5"
 SCHEMA_FILE = HERE / "schemas" / "tyre-reading.schema.json"
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff"}
@@ -74,6 +74,7 @@ def tyre_document(item_id: str, level: int, source: dict, r: dict, seconds=None)
         "result": {
             "tyre": {
                 "brand": r.get("brand"),
+                "model": r.get("tyre_model"),
                 "size": {
                     "text": size_txt,
                     "type_prefix": r.get("prefix"),

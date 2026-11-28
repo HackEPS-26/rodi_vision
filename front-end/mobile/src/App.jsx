@@ -856,6 +856,11 @@ function SizeResult({ entry, onRetry, onDot }) {
   if (entry.status === "done" && sw && sw.valid) {
     return (
       <div className="result">
+        {(sw.brand || sw.tyre_model) && (
+          <span className="tyre-name">
+            {sw.brand && <b>{sw.brand}</b>} {sw.tyre_model}
+          </span>
+        )}
         <b className="size-big">
           {sw.width_mm}/{sw.aspect_pct} R{sw.rim_in} {sw.load_index}
           {sw.speed_symbol}

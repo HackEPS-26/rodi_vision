@@ -548,6 +548,7 @@ function wheelBox(pos, t, rt) {
     <h4>${POS[pos]} <span class="pill">${esc(t.status ? STATUS[t.status] : t.tread_photo ? "Foto hecha" : "Sin foto")}</span></h4>
     ${t.tread_photo ? `<a href="${t.tread_photo}" target="_blank"><img src="${t.tread_photo}" alt="Banda"></a>` : ""}
     ${t.tread_mm ? `<div class="zones"><span>Int <b>${mm(z.inner)}</b></span><span>Cen <b>${mm(z.center)}</b></span><span>Ext <b>${mm(z.outer)}</b></span></div>` : '<div class="muted">Profundidad pendiente</div>'}
+    ${rt.tyre_name ? `<div><b>${esc(rt.tyre_name)}</b></div>` : ""}
     ${rt.size_full ? `<div class="muted">${esc(rt.size_full)}${rt.dot ? " · " + esc(rt.dot) : ""}</div>` : ""}
   </div>`;
 }
@@ -579,7 +580,7 @@ function renderInspections() {
         <div>
           <div class="wheels">${Object.keys(POS).map((p) => wheelBox(p, full.tyres[p], rep && rep.tyres[p])).join("")}</div>
           ${full.sizes && Object.keys(full.sizes).length ? `<div class="photos">${Object.entries(full.sizes).map(([axle, e]) => `
-            <a href="${e.photo}" target="_blank"><img src="${e.photo}" alt="Flanco"><span>Medida ${axle === "rear" ? "traseras" : full.sizes.rear ? "delanteras" : "(4 ruedas)"} · ${esc((e.sidewall && e.sidewall.raw) || e.error || (e.status === "analyzing" ? "leyendo…" : ""))}</span></a>`).join("")}</div>` : ""}
+            <a href="${e.photo}" target="_blank"><img src="${e.photo}" alt="Flanco"><span>Medida ${axle === "rear" ? "traseras" : full.sizes.rear ? "delanteras" : "(4 ruedas)"} · ${esc([e.sidewall && e.sidewall.brand, e.sidewall && e.sidewall.tyre_model].filter(Boolean).join(" "))} ${esc((e.sidewall && e.sidewall.raw) || e.error || (e.status === "analyzing" ? "leyendo…" : ""))}</span></a>`).join("")}</div>` : ""}
           ${full.video ? `<video src="${full.video}" controls playsinline preload="metadata"></video>` : ""}
         </div>
         <div class="qr"><img src="/api/inspections/${s.id}/qr.svg" alt="QR del informe">El cliente escanea este código para abrir su informe</div>

@@ -184,6 +184,7 @@ function tyreCard(t, photo) {
   const zones = [["inner", "Interior"], ["center", "Centro"], ["outer", "Exterior"]];
   const legal = 100 - (1.6 / MAX_MM) * 100;
   const specs = [
+    t.tyre_name && `Neumático <b>${esc(t.tyre_name)}</b>`,
     t.size_full && `Medida <b>${esc(t.size_full)}</b>`,
     t.dot && `Fabricado <b>${esc(t.dot)}</b> (${t.age_years} años)`,
   ].filter(Boolean);
@@ -239,9 +240,10 @@ async function main() {
   const minMm = measured.length ? Math.min(...measured.map((p) => T[p].min_mm)) : null;
   const ages = POS.map((p) => T[p].age_years).filter((a) => a != null);
   const sizes = [...new Set(POS.map((p) => T[p].size_full).filter(Boolean))];
+  const names = [...new Set(POS.map((p) => T[p].tyre_name).filter(Boolean))];
   const firstDot = POS.map((p) => T[p]).find((t) => t.dot);
   const facts = [
-    ["Medida", sizes.length ? sizes.join(" · ") : "—", sizes.length > 1 ? "distinta delante y detrás" : sizes.length ? "las 4 ruedas" : "sin leer"],
+    ["Medida", sizes.length ? sizes.join(" · ") : "—", names.length ? names.join(" · ") : sizes.length > 1 ? "distinta delante y detrás" : sizes.length ? "las 4 ruedas" : "sin leer"],
     ["Antigüedad", ages.length ? `${Math.max(...ages)} años` : "—", firstDot ? firstDot.dot : "DOT no leído"],
     ["Dibujo mínimo", minMm != null ? `${mm(minMm)} mm` : "Pendiente", "mínimo legal 1,6 mm"],
     ["Ruedas revisadas", `${measured.length} de 4`, `${Object.keys(P.tread || {}).length} fotos de banda`],

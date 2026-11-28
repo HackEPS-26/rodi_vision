@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "rodi-vision/tyre-reading/1.0",
+  "$id": "rodi-vision/tyre-reading/1.1",
   "title": "Rodi Vision · lectura de neumático (N1 texto, N2 foto)",
   "description": "Un documento por elemento. El mismo sobre (schema, version, id, level, source, result, quality, evidence, warnings, errors, processing) servirá para N3 (result.tread) y N5 (result.damages).",
   "type": "object",
@@ -28,7 +28,8 @@
           "type": "object",
           "required": ["size", "service", "manufacture", "markings"],
           "properties": {
-            "brand": { "type": ["string", "null"] },
+            "brand": { "type": ["string", "null"], "description": "Fabricante del neumático (Michelin, Bridgestone...)." },
+            "model": { "type": ["string", "null"], "description": "Modelo del neumático (Turanza T005, Primacy 4...). Desde la versión 1.1." },
             "size": {
               "type": "object",
               "description": "Medida según ETRTO: 205/55 R16.",

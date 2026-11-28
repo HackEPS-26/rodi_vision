@@ -95,6 +95,9 @@ def tyre_report(position: str, tyre: dict) -> dict:
         "size": f"{sw['width_mm']}/{sw['aspect_pct']} R{sw['rim_in']}" if sw.get("width_mm") else None,
         "size_full": (f"{sw['width_mm']}/{sw['aspect_pct']} R{sw['rim_in']} {sw.get('load_index') or ''}{sw.get('speed_symbol') or ''}".strip()
                       if sw.get("width_mm") else None),
+        "brand": sw.get("brand"),
+        "tyre_model": sw.get("tyre_model"),
+        "tyre_name": " ".join(x for x in (sw.get("brand"), sw.get("tyre_model")) if x) or None,
         "load_index": sw.get("load_index"),
         "speed_symbol": sw.get("speed_symbol"),
         "age_years": age,
@@ -115,6 +118,11 @@ def axle_report(key: str, tyres: dict) -> dict:
             notes.append(f"Hay {mm_es(diff)} mm de diferencia entre la rueda izquierda y la derecha.")
     if left["size"] and right["size"] and left["size"] != right["size"]:
         notes.append(f"Las medidas no coinciden ({left['size']} y {right['size']}). En un mismo eje deben ser iguales.")
+    # Mismo eje: misma marca y modelo (si no, agarre y desgaste distintos a cada lado)
+    if left["brand"] and right["brand"] and left["brand"].lower() != right["brand"].lower():
+        notes.append(f"Marcas distintas en el mismo eje ({left['brand']} y {right['brand']}): se recomienda montar la misma.")
+    elif left["tyre_model"] and right["tyre_model"] and left["tyre_model"].lower() != right["tyre_model"].lower():
+        notes.append(f"Modelos distintos en el mismo eje ({left['tyre_model']} y {right['tyre_model']}).")
     for field, name in (("load_index", "índice de carga"), ("speed_symbol", "código de velocidad")):
         if left[field] and right[field] and left[field] != right[field]:
             notes.append(f"El {name} no coincide entre izquierda y derecha ({left[field]} y {right[field]}).")
@@ -155,9 +163,14 @@ def build_report(inspection: dict) -> dict:
         headline = "Neumáticos en buen estado"
 
     extra = []
-    sizes = sorted({t["size_full"] for t in tyres.values() if t.get("size_full")})
-    if sizes:
-        extra.append("Medida: " + " · ".join(sizes) + ("" if len(sizes) == 1 else " (distinta delante y detrás)"))
+    # Neumáticos montados: "Bridgestone Turanza T005 · 205/55 R16 91W" (uno por combinación distinta)
+    combos = []
+    for t in tyres.values():
+        label = " · ".join(x for x in (t.get("tyre_name"), t.get("size_full")) if x)
+        if label and label not in combos:
+            combos.append(label)
+    if combos:
+        extra.append(("Neumáticos: " if len(combos) == 1 else "Neumáticos (distintos): ") + " | ".join(combos))
     if alignment:
         extra.append("Revisar la alineación (desgaste irregular en " + ", ".join(alignment) + ").")
     if pressure:
