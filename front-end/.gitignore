@@ -1,0 +1,12 @@
+# Datos de Rodi y subidas: NO se pueden publicar
+backend/data/
+datos_rodi/
+
+__pycache__/
+*.pyc
+.venv/
+.env
+
+node_modules/
+mobile/dist/
+.DS_Store

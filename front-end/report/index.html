@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#26282d">
+<title>Informe de neumáticos</title>
+<style>
+  :root {
+    --bg: #f4f4f2; --panel: #fff; --line: #e2e1dc; --fg: #1d1f24; --muted: #6b6e76; --dark: #26282d; --accent: #f2b705;
+    --ok: #2e8b4a; --plan: #d9a800; --change: #e07b24; --illegal: #c9392f; --none: #b9bbc0;
+    --ok-soft: #e1f3e6; --plan-soft: #fff4cc; --change-soft: #fde9d8; --illegal-soft: #fbe1df; --none-soft: #eeeeec;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.45; }
+  header { background: var(--dark); color: #fff; padding: calc(env(safe-area-inset-top, 0px) + 18px) 20px 18px; }
+  header .brand { font-size: .85rem; color: #bbb; } header .brand b { color: var(--accent); }
+  header h1 { margin: 4px 0 0; font-size: 1.4rem; }
+  header .meta { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 6px; color: #ccc; font-size: .9rem; }
+  .plate { font-family: ui-monospace, Menlo, monospace; font-weight: 700; letter-spacing: .08em; background: #fff; color: var(--fg); padding: 1px 8px; border-radius: 4px; }
+  main { max-width: 760px; margin: 0 auto; padding: 18px 16px 40px; display: flex; flex-direction: column; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  h2 { font-size: 1.05rem; margin: 0 0 10px; }
+
+  .verdict { border: 0; border-left: 8px solid var(--c); background: var(--soft); }
+  .verdict .label { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--c); }
+  .verdict .headline { font-size: 1.3rem; font-weight: 750; margin-top: 4px; }
+  .verdict ul { margin: 8px 0 0; padding-left: 18px; }
+
+  .st-ok { --c: var(--ok); --soft: var(--ok-soft); } .st-plan { --c: var(--plan); --soft: var(--plan-soft); }
+  .st-change { --c: var(--change); --soft: var(--change-soft); } .st-illegal { --c: var(--illegal); --soft: var(--illegal-soft); }
+  .st-none { --c: var(--none); --soft: var(--none-soft); }
+
+  /* Vista del coche desde arriba */
+  .car { display: grid; grid-template-columns: 1fr 110px 1fr; grid-template-rows: auto 1fr 1fr auto; gap: 10px 12px; align-items: center; }
+  .car .front-label { grid-column: 1 / -1; text-align: center; font-size: .75rem; font-weight: 700; letter-spacing: .15em; color: var(--muted); }
+  .car .body { grid-column: 2; grid-row: 2 / 4; height: 100%; min-height: 200px; border: 3px solid var(--line); border-radius: 40px 40px 26px 26px; position: relative; background: var(--bg); }
+  .car .body::before { content: ""; position: absolute; left: 14px; right: 14px; top: 30%; height: 34%; border: 2px solid var(--line); border-radius: 12px; }
+  .wheel { display: flex; align-items: center; gap: 10px; }
+  .wheel.right { flex-direction: row-reverse; text-align: right; }
+  .tyre-icon { width: 26px; height: 58px; border-radius: 7px; background: var(--c); flex: none; box-shadow: inset 0 0 0 3px rgba(0,0,0,.12); }
+  .wheel .mm { font-size: 1.3rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .wheel .txt { font-size: .8rem; color: var(--muted); }
+  .wheel .st { font-size: .8rem; font-weight: 700; color: var(--c); }
+
+  .tyres { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .tyre-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .tyre-head h3 { margin: 0; font-size: 1rem; }
+  .pill { font-size: .78rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--soft); color: var(--c); white-space: nowrap; }
+  .zones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0 6px; align-items: end; }
+  .zone { text-align: center; font-size: .78rem; color: var(--muted); }
+  .bar { height: 80px; background: var(--bg); border-radius: 6px; position: relative; overflow: hidden; margin-bottom: 4px; }
+  .bar span { position: absolute; left: 0; right: 0; bottom: 0; background: var(--c); border-radius: 6px 6px 0 0; }
+  .bar .legal { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--illegal); opacity: .7; }
+  .zone b { display: block; color: var(--fg); font-size: .95rem; font-variant-numeric: tabular-nums; }
+  .specs { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .82rem; color: var(--muted); margin-top: 8px; }
+  .specs b { color: var(--fg); }
+  .findings { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .findings li { font-size: .88rem; padding: 8px 10px; border-radius: 8px; background: var(--soft); border-left: 4px solid var(--c); }
+  .empty { color: var(--muted); font-size: .9rem; margin-top: 10px; }
+
+  .axles { display: flex; flex-direction: column; gap: 10px; }
+  .axle { display: flex; gap: 12px; align-items: flex-start; }
+  .axle .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); margin-top: 6px; flex: none; }
+  .axle p { margin: 2px 0 0; color: var(--muted); font-size: .88rem; }
+
+  .legend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; font-size: .78rem; text-align: center; }
+  .legend div { padding: 8px 4px; border-radius: 8px; background: var(--soft); color: var(--c); font-weight: 700; }
+  .legend small { display: block; color: var(--muted); font-weight: 500; }
+  @media (max-width: 480px) { .legend { grid-template-columns: repeat(2, 1fr); } .car { grid-template-columns: 1fr 70px 1fr; } }
+
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn { font: inherit; font-weight: 700; padding: 12px 18px; border-radius: 10px; border: 0; background: var(--accent); color: var(--fg); cursor: pointer; }
+  footer { text-align: center; color: var(--muted); font-size: .8rem; }
+  .error { text-align: center; padding: 60px 20px; color: var(--muted); }
+  @media print {
+    body { background: #fff; } header { background: #fff; color: var(--fg); border-bottom: 3px solid var(--fg); }
+    header .meta, header .brand { color: var(--muted); } .actions { display: none; }
+    .card { break-inside: avoid; } * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>Rodi</b> Motor Services · Rodi Vision</div>
+  <h1>Informe de neumáticos</h1>
+  <div class="meta" id="meta"></div>
+</header>
+<main id="main"><div class="error">Cargando informe…</div></main>
+
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = n => n == null ? "—" : n.toFixed(1).replace(".", ",");
+const st = s => "st-" + (s || "none");
+const MAX_MM = 9;
+
+function wheel(t, side) {
+  return `<div class="wheel ${side} ${st(t.status)}">
+    <div class="tyre-icon"></div>
+    <div><div class="mm">${t.measured ? fmt(t.min_mm) + " mm" : "—"}</div>
+    <div class="st">${esc(t.status_label)}</div><div class="txt">${esc(t.label)}</div></div>
+  </div>`;
+}
+
+function tyreCard(t) {
+  const zones = [["inner", "Interior"], ["center", "Centro"], ["outer", "Exterior"]];
+  const legalPct = 100 - (1.6 / MAX_MM) * 100;
+  const specs = [
+    t.size && `Medida <b>${esc(t.size)}</b>`,
+    t.load_index && `Carga <b>${esc(t.load_index)}</b>`,
+    t.speed_symbol && `Velocidad <b>${esc(t.speed_symbol)}</b>`,
+    t.dot && `Fabricado <b>${esc(t.dot)}</b> (${t.age_years} años)`,
+  ].filter(Boolean);
+  return `<article class="card ${st(t.status)}">
+    <div class="tyre-head"><h3>${esc(t.label)}</h3><span class="pill">${esc(t.status_label)}</span></div>
+    ${t.measured ? `<div class="zones">${zones.map(([k, l]) => {
+      const v = t.tread_mm[k];
+      const h = v == null ? 0 : Math.min(v / MAX_MM, 1) * 100;
+      return `<div class="zone"><div class="bar"><span style="height:${h}%"></span><i class="legal" style="top:${legalPct}%"></i></div><b>${fmt(v)}</b>${l}</div>`;
+    }).join("")}</div>` : `<div class="empty">Profundidad del dibujo pendiente de medir</div>`}
+    ${specs.length ? `<div class="specs">${specs.join("")}</div>` : ""}
+    ${t.findings.length ? `<ul class="findings">${t.findings.map(f => `<li class="${st(f.level)}">${esc(f.text)}</li>`).join("")}</ul>` : ""}
+  </article>`;
+}
+
+async function main() {
+  const id = new URLSearchParams(location.search).get("id");
+  const el = document.getElementById("main");
+  if (!id) { el.innerHTML = '<div class="error">Falta el identificador del informe.</div>'; return; }
+  let r;
+  try {
+    const res = await fetch(`/api/inspections/${encodeURIComponent(id)}/report`);
+    if (!res.ok) throw new Error(res.status === 404 ? "No existe ningún informe con este código." : "Error " + res.status);
+    r = await res.json();
+  } catch (e) {
+    el.innerHTML = `<div class="error">No se ha podido cargar el informe. ${esc(e.message)}</div>`;
+    return;
+  }
+  document.title = `Informe ${r.plate}`;
+  document.getElementById("meta").innerHTML =
+    `<span class="plate">${esc(r.plate)}</span><span>${new Date(r.date).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })}</span>`;
+  const T = r.tyres;
+  el.innerHTML = `
+    <section class="card verdict ${st(r.status)}">
+      <div class="label">${esc(r.status_label)}</div>
+      <div class="headline">${esc(r.headline)}</div>
+      ${r.extra.length ? `<ul>${r.extra.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    </section>
+
+    <section class="card">
+      <h2>Estado de las ruedas</h2>
+      <div class="car">
+        <div class="front-label">DELANTE</div>
+        ${wheel(T.front_left, "left")}<div class="body"></div>${wheel(T.front_right, "right")}
+        ${wheel(T.rear_left, "left")}${wheel(T.rear_right, "right")}
+        <div class="front-label">DETRÁS</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Recomendaciones por eje</h2>
+      <div class="axles">${r.axles.map(a => `
+        <div class="axle ${st(a.status)}"><span class="dot"></span><div>
+          <b>${esc(a.label)}:</b> ${esc(a.action || (a.status ? "sin acciones necesarias" : "profundidad pendiente de medir"))}
+          ${a.notes.map(n => `<p>${esc(n)}</p>`).join("")}
+        </div></div>`).join("")}
+      </div>
+    </section>
+
+    <section class="tyres">${["front_left", "front_right", "rear_left", "rear_right"].map(p => tyreCard(T[p])).join("")}</section>
+
+    <section class="card">
+      <h2>Cómo leer este informe</h2>
+      <div class="legend">
+        <div class="st-ok">Correcto<small>más de 4 mm</small></div>
+        <div class="st-plan">Planificar<small>3 – 4 mm</small></div>
+        <div class="st-change">Cambiar<small>1,6 – 3 mm</small></div>
+        <div class="st-illegal">Ilegal<small>menos de 1,6 mm</small></div>
+      </div>
+      <p class="empty">Un neumático nuevo tiene unos 8 mm de dibujo. La línea discontinua roja en las barras marca el mínimo legal (1,6 mm). Se mide en tres zonas porque un desgaste desigual indica problemas de alineación o de presión.</p>
+    </section>
+
+    <div class="actions"><button class="btn" onclick="window.print()">Guardar como PDF</button></div>
+    <footer>Informe generado con Rodi Vision · Ref. ${esc(r.inspection_id)}</footer>`;
+}
+main();
+</script>
+</body>
+</html>

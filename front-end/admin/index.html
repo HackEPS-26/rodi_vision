@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rodi Vision · Taller</title>
+<style>
+  :root {
+    --bg: #f4f4f2; --panel: #fff; --line: #e2e1dc; --fg: #1d1f24; --muted: #6b6e76; --dark: #26282d;
+    --accent: #f2b705; --accent-soft: #fff6d6;
+    --ok: #2e8b4a; --plan: #d9a800; --change: #e07b24; --illegal: #c9392f; --none: #b9bbc0;
+    --ok-soft: #e1f3e6; --plan-soft: #fff4cc; --change-soft: #fde9d8; --illegal-soft: #fbe1df; --none-soft: #eeeeec;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); font-size: 15px; }
+  header { background: var(--dark); color: #fff; padding: 14px 24px; display: flex; align-items: center; gap: 16px; }
+  header .brand b { color: var(--accent); }
+  header nav { color: #aaa; font-size: .9rem; }
+  header small { margin-left: auto; color: #999; font-size: .8rem; }
+  main { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 20px; padding: 20px 24px; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .muted { color: var(--muted); font-size: .85rem; }
+  .plate { font-family: ui-monospace, Menlo, monospace; font-weight: 700; letter-spacing: .06em; }
+  button, .btn { font: inherit; font-weight: 600; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); padding: 8px 14px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover, .btn:hover { border-color: #c9c7bf; }
+  .primary { background: var(--accent); border-color: var(--accent); }
+  .danger { color: var(--illegal); }
+  .danger.solid { background: var(--illegal); color: #fff; border-color: var(--illegal); }
+  input, textarea { font: inherit; width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--fg); }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: .8rem; font-weight: 600; color: var(--muted); }
+
+  /* Lista de vehículos */
+  .side-head { padding: 14px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--line); }
+  .side-head .row { display: flex; gap: 8px; }
+  #vehicles { list-style: none; margin: 0; padding: 0; max-height: calc(100vh - 220px); overflow-y: auto; }
+  #vehicles li { padding: 12px 14px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; gap: 12px; align-items: center; }
+  #vehicles li:hover { background: #fafaf7; } #vehicles li.sel { background: var(--accent-soft); }
+  #vehicles .info { flex: 1; min-width: 0; }
+  #vehicles .info div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); flex: none; }
+  .st-ok { --c: var(--ok); --soft: var(--ok-soft); } .st-plan { --c: var(--plan); --soft: var(--plan-soft); }
+  .st-change { --c: var(--change); --soft: var(--change-soft); } .st-illegal { --c: var(--illegal); --soft: var(--illegal-soft); }
+  .st-none { --c: var(--none); --soft: var(--none-soft); }
+  .empty { color: var(--muted); padding: 40px 20px; text-align: center; }
+
+  /* Detalle */
+  #detail { padding: 22px 24px; min-height: 360px; }
+  .v-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .v-head .plate { font-size: 1.6rem; background: #fff; border: 2px solid var(--fg); border-radius: 6px; padding: 2px 12px; }
+  .v-head h2 { margin: 0; font-size: 1.2rem; }
+  .v-head .spacer { flex: 1; }
+  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 18px; }
+  .form .wide { grid-column: 1 / -1; }
+  .form-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+  h3 { margin: 28px 0 10px; font-size: 1.05rem; display: flex; align-items: baseline; gap: 8px; }
+  .insp { border: 1px solid var(--line); border-left: 6px solid var(--c); border-radius: 10px; padding: 14px; margin-bottom: 10px; background: #fff; }
+  .insp-top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .insp-top .txt { flex: 1; min-width: 220px; }
+  .insp-top .hl { font-weight: 650; margin-top: 2px; }
+  .pill { font-size: .75rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: var(--soft); color: var(--c); white-space: nowrap; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .insp-body { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
+  .tyres { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .tyre { border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: .85rem; }
+  .tyre h4 { margin: 0 0 6px; font-size: .9rem; display: flex; justify-content: space-between; align-items: center; }
+  .photos { display: flex; gap: 6px; margin: 6px 0; }
+  .photos a { flex: 1; } .photos img { width: 100%; height: 80px; object-fit: cover; border-radius: 6px; background: #eee; display: block; }
+  table { width: 100%; border-collapse: collapse; } td { padding: 2px 0; border-bottom: 1px dashed var(--line); } td:last-child { text-align: right; font-weight: 600; }
+  video { width: 100%; max-height: 340px; border-radius: 8px; background: #000; margin-top: 12px; }
+  .qr-row { display: flex; gap: 14px; align-items: center; margin-top: 14px; }
+  .qr-row img { width: 96px; height: 96px; }
+  .confirm { background: var(--illegal-soft); border-radius: 8px; padding: 10px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; font-size: .9rem; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--dark); color: #fff; padding: 10px 18px; border-radius: 8px; font-size: .9rem; }
+  .err { color: var(--illegal); font-size: .85rem; }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">🔧 <b>Rodi</b> Vision</span>
+  <nav>Vehículos e informes</nav>
+  <small id="updated">—</small>
+</header>
+<main>
+  <section class="panel">
+    <div class="side-head">
+      <input id="search" type="search" placeholder="Buscar matrícula, marca o cliente…" autocomplete="off">
+      <div class="row"><button class="primary" id="add">+ Añadir vehículo</button></div>
+      <div class="muted" id="count"></div>
+    </div>
+    <ul id="vehicles"><li class="empty">Cargando…</li></ul>
+  </section>
+  <section class="panel" id="detail"><div class="empty">Selecciona un vehículo para ver su ficha y sus informes</div></section>
+</main>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+const POS = { front_left: "Delantera izquierda", front_right: "Delantera derecha", rear_left: "Trasera izquierda", rear_right: "Trasera derecha" };
+const STATUS = { ok: "Correcto", plan: "Planificar", change: "Cambiar", illegal: "Ilegal" };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const st = s => "st-" + (s || "none");
+const fdate = d => new Date(d).toLocaleString("es-ES", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const $ = id => document.getElementById(id);
+
+let vehicles = [], selected = null, vehicle = null, mode = "view"; // view | new
+let open = new Set(), inspCache = {}, confirming = null, dirty = false;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (!res.ok) { let m = res.statusText; try { m = (await res.json()).detail || m; } catch {} throw new Error(m); }
+  return res.json();
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2500); }
+
+async function loadVehicles() {
+  try {
+    vehicles = await api("/api/vehicles?q=" + encodeURIComponent($("search").value));
+    renderList();
+    $("updated").textContent = "Actualizado " + new Date().toLocaleTimeString("es-ES");
+  } catch { $("updated").textContent = "Sin conexión con el servidor"; }
+}
+
+function renderList() {
+  const ul = $("vehicles");
+  $("count").textContent = vehicles.length + (vehicles.length === 1 ? " vehículo" : " vehículos");
+  if (!vehicles.length) { ul.innerHTML = `<li class="empty">${$("search").value ? "Ningún vehículo coincide" : "Todavía no hay vehículos. Se crean solos al hacer una inspección desde la app, o con «Añadir vehículo»."}</li>`; return; }
+  ul.innerHTML = vehicles.map(v => {
+    const li = v.last_inspection;
+    return `<li data-plate="${esc(v.plate)}" class="${v.plate === selected ? "sel" : ""}">
+      <span class="dot ${st(li && li.report_status)}" title="${esc(li ? li.report_status_label : "Sin inspecciones")}"></span>
+      <div class="info">
+        <div class="plate">${esc(v.plate)}</div>
+        <div class="muted">${esc([v.brand, v.model, v.year].filter(Boolean).join(" ") || "Sin marca/modelo")}${v.customer ? " · " + esc(v.customer) : ""}</div>
+      </div>
+      <div class="muted" style="text-align:right">${li ? new Date(li.created_at).toLocaleDateString("es-ES") : "—"}<br>${v.inspections_count} insp.</div>
+    </li>`;
+  }).join("");
+  ul.querySelectorAll("li[data-plate]").forEach(li => li.onclick = () => selectVehicle(li.dataset.plate));
+}
+
+async function selectVehicle(plate) {
+  if (dirty && plate !== selected && !discardOk()) return;
+  selected = plate; mode = "view"; open = new Set(); confirming = null; dirty = false;
+  renderList();
+  await loadVehicle(true);
+}
+function discardOk() { toast("Guarda o descarta los cambios de la ficha antes de cambiar de vehículo"); return false; }
+
+const sig = v => v ? v.inspections.map(i => [i.id, i.headline, i.status, i.measured, i.has_video].join("|")).join(";") : "";
+
+async function loadVehicle(full) {
+  if (!selected) return;
+  const before = sig(vehicle);
+  try { vehicle = await api("/api/vehicles/" + encodeURIComponent(selected)); }
+  catch { vehicle = null; selected = null; renderDetail(); return; }
+  const changed = before !== sig(vehicle);
+  if (changed) for (const id of open) delete inspCache[id];
+  for (const id of open) if (!inspCache[id]) inspCache[id] = await api("/api/inspections/" + id);
+  if (full) renderDetail();
+  else if (changed) {
+    const head = document.querySelector("#detail h3 .muted");
+    if (head) head.textContent = vehicle.inspections_count;
+    renderInspections();
+  }
+}
+
+function vehicleForm(v) {
+  const f = (k, l, ph = "") => `<label>${l}<input id="f-${k}" value="${esc(v[k])}" placeholder="${ph}"></label>`;
+  return `<div class="form">
+    ${mode === "new" ? `<label>Matrícula<input id="f-plate" placeholder="1234ABC" autocomplete="off"></label>` : ""}
+    ${f("brand", "Marca", "Seat")}${f("model", "Modelo", "León")}${f("year", "Año", "2019")}
+    ${f("fuel", "Combustible", "Gasolina")}${f("engine", "Motor", "1500 cc · 85 CV")}${f("env_label", "Etiqueta DGT", "B, C, ECO, 0")}
+    ${f("color", "Color", "Blanco")}${f("vin", "Bastidor (VIN)", "")}
+    ${f("customer", "Cliente", "Nombre y apellidos")}${f("phone", "Teléfono", "600 000 000")}
+    <label class="wide">Notas<textarea id="f-notes" rows="2" placeholder="Observaciones del vehículo">${esc(v.notes)}</textarea></label>
+  </div>
+  <div class="form-actions">
+    <button class="primary" id="save">${mode === "new" ? "Crear vehículo" : "Guardar cambios"}</button>
+    <button id="lookup" title="Consulta la API de matrículas y rellena los campos vacíos">🔎 Rellenar por matrícula</button>
+    ${mode === "new" ? `<button id="cancel">Cancelar</button>` : `<span class="muted" id="dirty"></span>`}
+    <span class="err" id="form-err"></span>
+  </div>`;
+}
+
+function renderDetail() {
+  const el = $("detail");
+  if (mode === "new") {
+    el.innerHTML = `<div class="v-head"><h2>Nuevo vehículo</h2></div>${vehicleForm({})}`;
+    bindForm(); $("f-plate").focus(); return;
+  }
+  if (!vehicle) { el.innerHTML = '<div class="empty">Selecciona un vehículo para ver su ficha y sus informes</div>'; return; }
+  const v = vehicle, li = v.last_inspection;
+  el.innerHTML = `
+    <div class="v-head">
+      <span class="plate">${esc(v.plate)}</span>
+      <div><h2>${esc([v.brand, v.model].filter(Boolean).join(" ") || "Vehículo")}</h2>
+      <div class="stats muted"><span>Alta ${new Date(v.created_at).toLocaleDateString("es-ES")}</span><span>${v.inspections_count} inspecciones</span>
+      ${li ? `<span class="pill ${st(li.report_status)}">Último estado: ${esc(li.report_status_label)}</span>` : ""}</div></div>
+      <span class="spacer"></span>
+      <button class="danger" id="del-vehicle">Eliminar vehículo</button>
+    </div>
+    <div id="confirm-vehicle"></div>
+    ${vehicleForm(v)}
+    <h3>Inspecciones e informes <span class="muted">${v.inspections_count}</span></h3>
+    <div id="inspections"></div>`;
+  bindForm();
+  $("del-vehicle").onclick = () => { confirming = "vehicle"; renderConfirmVehicle(); };
+  renderInspections();
+}
+
+function renderConfirmVehicle() {
+  const box = $("confirm-vehicle");
+  if (confirming !== "vehicle") { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="confirm">¿Eliminar ${esc(vehicle.plate)} y sus ${vehicle.inspections_count} inspecciones (fotos y vídeos incluidos)? No se puede deshacer.
+    <button class="danger solid" id="yes-v">Eliminar</button><button id="no-v">Cancelar</button></div>`;
+  $("yes-v").onclick = async () => {
+    try { await api("/api/vehicles/" + encodeURIComponent(vehicle.plate), { method: "DELETE" }); toast("Vehículo eliminado"); }
+    catch (e) { toast("No se ha podido eliminar: " + e.message); return; }
+    selected = null; vehicle = null; confirming = null; renderDetail(); loadVehicles();
+  };
+  $("no-v").onclick = () => { confirming = null; renderConfirmVehicle(); };
+}
+
+function bindForm() {
+  const fields = ["brand", "model", "year", "fuel", "engine", "env_label", "color", "vin", "customer", "phone", "notes"];
+  $("lookup").onclick = async () => {
+    const plate = mode === "new" ? $("f-plate").value : selected;
+    if (!plate) { $("form-err").textContent = "Escribe primero la matrícula"; return; }
+    $("lookup").disabled = true; $("form-err").textContent = "";
+    try {
+      const r = await api("/api/lookup/" + encodeURIComponent(plate) + "?force=true");
+      const ext = r.external;
+      if (!ext) { $("form-err").textContent = r.error || (r.provider ? "Sin datos para esta matrícula" : "No hay API de matrículas configurada en backend/.env"); return; }
+      let n = 0;
+      for (const k of ["brand", "model", "year", "fuel", "engine", "env_label", "color", "vin"]) {
+        const input = $("f-" + k);
+        if (ext[k] && !input.value) { input.value = ext[k]; n++; }
+      }
+      dirty = n > 0; if ($("dirty")) $("dirty").textContent = n ? "Cambios sin guardar" : "";
+      toast(n ? `${n} campos rellenados con ${ext.provider}` : "Los campos ya estaban rellenos");
+    } catch (e) { $("form-err").textContent = e.message; }
+    finally { $("lookup").disabled = false; }
+  };
+  document.querySelectorAll("#detail .form input, #detail .form textarea").forEach(i => i.oninput = () => {
+    dirty = true; if ($("dirty")) $("dirty").textContent = "Cambios sin guardar";
+  });
+  $("save").onclick = async () => {
+    const body = Object.fromEntries(fields.map(k => [k, $("f-" + k).value.trim() || null]));
+    try {
+      if (mode === "new") {
+        body.plate = $("f-plate").value;
+        const v = await api("/api/vehicles", { method: "POST", body: JSON.stringify(body) });
+        mode = "view"; selected = v.plate; dirty = false; toast("Vehículo creado");
+      } else {
+        await api("/api/vehicles/" + encodeURIComponent(selected), { method: "PUT", body: JSON.stringify(body) });
+        dirty = false; toast("Cambios guardados");
+      }
+      await loadVehicles(); await loadVehicle(true);
+    } catch (e) { $("form-err").textContent = e.message; }
+  };
+  if ($("cancel")) $("cancel").onclick = () => { mode = "view"; dirty = false; renderDetail(); };
+}
+
+function tyreCard(pos, t) {
+  t = t || {};
+  const sw = t.sidewall || {}, mm = t.tread_mm || {};
+  const photo = url => url ? `<a href="${url}" target="_blank"><img src="${url}" alt=""></a>` : `<a><img alt=""></a>`;
+  const rows = [];
+  if (sw.width_mm) rows.push(["Medida", `${sw.width_mm}/${sw.aspect_pct} R${sw.rim_in} ${sw.load_index}${sw.speed_symbol}`]);
+  if (sw.dot_year) rows.push(["Fabricación", `${sw.dot_week}/${sw.dot_year} · ${sw.age_years} años`]);
+  ["inner", "center", "outer"].forEach((z, i) => { if (mm[z] != null) rows.push([["Interior", "Centro", "Exterior"][i], `${String(mm[z]).replace(".", ",")} mm`]); });
+  return `<div class="tyre ${st(t.status)}">
+    <h4>${POS[pos]} <span class="pill">${STATUS[t.status] || "Profundidad pendiente"}</span></h4>
+    <div class="photos">${t.sidewall_photo ? photo(t.sidewall_photo) : ""}${photo(t.tread_photo)}</div>
+    ${rows.length ? `<table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("")}</table>` : '<div class="muted">Sin datos</div>'}
+  </div>`;
+}
+
+function renderInspections() {
+  const box = $("inspections");
+  if (!box || !vehicle) return;
+  if (!vehicle.inspections.length) { box.innerHTML = '<div class="empty">Este vehículo todavía no tiene inspecciones. Hazla desde la app del móvil con la matrícula ' + esc(vehicle.plate) + '.</div>'; return; }
+  box.innerHTML = vehicle.inspections.map(s => {
+    const full = inspCache[s.id], isOpen = open.has(s.id);
+    return `<div class="insp ${st(s.report_status)}">
+      <div class="insp-top">
+        <div class="txt">
+          <div class="muted">${fdate(s.created_at)} · ${s.measured}/4 ruedas medidas${s.has_video ? " · con vídeo" : ""}${s.status !== "completed" ? " · <b>en curso</b>" : ""}</div>
+          <div class="hl">${esc(s.headline)}</div>
+        </div>
+        <span class="pill">${esc(s.report_status_label)}</span>
+        <div class="actions">
+          <a class="btn primary" href="/report/?id=${s.id}" target="_blank">Ver informe</a>
+          <button data-toggle="${s.id}">${isOpen ? "Ocultar" : "Detalles"}</button>
+          <button class="danger" data-del="${s.id}">Eliminar</button>
+        </div>
+      </div>
+      ${confirming === s.id ? `<div class="confirm">¿Eliminar esta inspección con sus fotos y vídeo? <button class="danger solid" data-yes="${s.id}">Eliminar</button><button data-no>Cancelar</button></div>` : ""}
+      ${isOpen && full ? `<div class="insp-body">
+        ${full.sizes && Object.keys(full.sizes).length ? `<div class="tyres" style="margin-bottom:12px">${Object.entries(full.sizes).map(([axle, e]) => `
+          <div class="tyre">
+            <h4>${axle === "rear" ? "Medida traseras" : full.sizes.rear ? "Medida delanteras" : "Medida (4 ruedas)"}
+              <span class="pill ${e.status === "done" ? "st-ok" : e.status === "error" ? "st-illegal" : "st-none"}">${e.status === "done" ? "Leída" : e.status === "error" ? "Error" : "Leyendo…"}</span></h4>
+            <div class="photos"><a href="${e.photo}" target="_blank"><img src="${e.photo}" alt="Flanco"></a></div>
+            <div>${esc((e.sidewall && e.sidewall.raw) || e.error || "")}</div>
+          </div>`).join("")}</div>` : ""}
+        <div class="tyres">${Object.keys(POS).map(p => tyreCard(p, full.tyres[p])).join("")}</div>
+        ${full.video ? `<video src="${full.video}" controls playsinline preload="metadata"></video>` : '<p class="muted">Sin vídeo de 360°</p>'}
+        <div class="qr-row"><img src="/api/inspections/${s.id}/qr.svg" alt="QR del informe"><span class="muted">El cliente puede escanear este código para abrir su informe.</span></div>
+      </div>` : ""}
+    </div>`;
+  }).join("");
+  box.querySelectorAll("[data-toggle]").forEach(b => b.onclick = async () => {
+    const id = b.dataset.toggle;
+    if (open.has(id)) open.delete(id); else { open.add(id); inspCache[id] = await api("/api/inspections/" + id); }
+    renderInspections();
+  });
+  box.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { confirming = b.dataset.del; renderInspections(); });
+  box.querySelectorAll("[data-no]").forEach(b => b.onclick = () => { confirming = null; renderInspections(); });
+  box.querySelectorAll("[data-yes]").forEach(b => b.onclick = async () => {
+    try { await api("/api/inspections/" + b.dataset.yes, { method: "DELETE" }); toast("Inspección eliminada"); }
+    catch (e) { toast("No se ha podido eliminar: " + e.message); }
+    confirming = null; open.delete(b.dataset.yes); await loadVehicles(); await loadVehicle(true);
+  });
+}
+
+$("add").onclick = () => { if (dirty) return discardOk(); mode = "new"; selected = null; vehicle = null; renderList(); renderDetail(); };
+let searchT; $("search").oninput = () => { clearTimeout(searchT); searchT = setTimeout(loadVehicles, 200); };
+
+loadVehicles();
+setInterval(async () => {
+  await loadVehicles();
+  if (selected && mode === "view" && !confirming) await loadVehicle(false);
+}, 5000);
+</script>
+</body>
+</html>
