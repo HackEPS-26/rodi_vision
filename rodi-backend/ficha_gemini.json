@@ -1,13 +1,14 @@
 {
-  "matricula": "3175GZR",
+  "matricula": "0343KFV",
   "matricula_origen": "video",
-  "matricula_lecturas": 9,
-  "fecha": "20261128-184059",
-  "video": "WhatsApp Video 2026-11-28 at 15.29.18.mp4",
-  "duracion_s": 33.0,
-  "frames_analizados": 22,
+  "matricula_lecturas": 7,
+  "fecha": "20261128-184403",
+  "video": "WhatsApp Video 2026-11-28 at 15.29.43.mp4",
+  "duracion_s": 38.21,
+  "frames_analizados": 26,
   "zonas_cubiertas": [
     "frontal",
+    "lateral_derecho",
     "lateral_izquierdo",
     "trasera",
     "tres_cuartos_delantero_derecho",
@@ -15,100 +16,18 @@
     "tres_cuartos_trasero_derecho",
     "tres_cuartos_trasero_izquierdo"
   ],
-  "zonas_sin_cobertura": [
-    "lateral_derecho"
-  ],
+  "zonas_sin_cobertura": [],
   "danos": [
     {
       "id": 1,
-      "zona": "tres_cuartos_trasero_derecho",
-      "tipo": "golpe",
-      "pieza": "paragolpes trasero",
-      "instante_s": 13.35,
-      "confianza": 0.8,
-      "apariciones": 1,
-      "foto": "salida/3175GZR/3175GZR_20261128-184059/dano_1.jpg",
-      "foto_detalle": "salida/3175GZR/3175GZR_20261128-184059/dano_1_detalle.jpg",
-      "posicion": {
-        "x": 0.02,
-        "y": 0.75,
-        "z": 0.25,
-        "lado": "derecho"
-      },
-      "estado": "confirmado",
-      "probabilidad": 0.85,
-      "nota": "desalineación y holgura en la unión del paragolpes trasero con la aleta"
-    },
-    {
-      "id": 2,
-      "zona": "trasera",
-      "tipo": "golpe",
-      "pieza": "paragolpes trasero",
-      "instante_s": 15.02,
+      "zona": "frontal",
+      "tipo": "rayada",
+      "pieza": "paragolpes delantero",
+      "instante_s": 4.84,
       "confianza": 0.75,
       "apariciones": 1,
-      "foto": "salida/3175GZR/3175GZR_20261128-184059/dano_2.jpg",
-      "foto_detalle": "salida/3175GZR/3175GZR_20261128-184059/dano_2_detalle.jpg",
-      "posicion": {
-        "x": 0.02,
-        "y": 0.5,
-        "z": 0.25,
-        "lado": "centro"
-      },
-      "estado": "confirmado",
-      "probabilidad": 0.85,
-      "nota": "pequeños arañazos o rozaduras en el paragolpes trasero"
-    },
-    {
-      "id": 3,
-      "zona": "trasera",
-      "tipo": "rayada",
-      "pieza": "paragolpes trasero",
-      "instante_s": 18.19,
-      "confianza": 0.85,
-      "apariciones": 2,
-      "foto": "salida/3175GZR/3175GZR_20261128-184059/dano_3.jpg",
-      "foto_detalle": "salida/3175GZR/3175GZR_20261128-184059/dano_3_detalle.jpg",
-      "posicion": {
-        "x": 0.02,
-        "y": 0.5,
-        "z": 0.25,
-        "lado": "centro"
-      },
-      "estado": "confirmado",
-      "probabilidad": 0.9,
-      "nota": "rayada en paragolpes trasero"
-    },
-    {
-      "id": 4,
-      "zona": "tres_cuartos_trasero_izquierdo",
-      "tipo": "golpe",
-      "pieza": "paragolpes trasero",
-      "instante_s": 21.19,
-      "confianza": 0.9,
-      "apariciones": 2,
-      "foto": "salida/3175GZR/3175GZR_20261128-184059/dano_4.jpg",
-      "foto_detalle": "salida/3175GZR/3175GZR_20261128-184059/dano_4_detalle.jpg",
-      "posicion": {
-        "x": 0.02,
-        "y": 0.25,
-        "z": 0.25,
-        "lado": "izquierdo"
-      },
-      "estado": "confirmado",
-      "probabilidad": 0.9,
-      "nota": "desalineación y separación en el paragolpes trasero con grapas rotas o sueltas"
-    },
-    {
-      "id": 5,
-      "zona": "frontal",
-      "tipo": "golpe",
-      "pieza": "paragolpes delantero",
-      "instante_s": 32.54,
-      "confianza": 0.8,
-      "apariciones": 1,
-      "foto": "salida/3175GZR/3175GZR_20261128-184059/dano_5.jpg",
-      "foto_detalle": "salida/3175GZR/3175GZR_20261128-184059/dano_5_detalle.jpg",
+      "foto": "salida/0343KFV/0343KFV_20261128-184403/dano_1.jpg",
+      "foto_detalle": "salida/0343KFV/0343KFV_20261128-184403/dano_1_detalle.jpg",
       "posicion": {
         "x": 0.98,
         "y": 0.5,
@@ -117,8 +36,28 @@
       },
       "estado": "confirmado",
       "probabilidad": 0.85,
-      "nota": "rasguño o roce en el paragolpes delantero"
+      "nota": "rayada en paragolpes delantero"
+    },
+    {
+      "id": 2,
+      "zona": "tres_cuartos_delantero_izquierdo",
+      "tipo": "rayada",
+      "pieza": "aleta delantera",
+      "instante_s": 7.51,
+      "confianza": 0.85,
+      "apariciones": 2,
+      "foto": "salida/0343KFV/0343KFV_20261128-184403/dano_2.jpg",
+      "foto_detalle": "salida/0343KFV/0343KFV_20261128-184403/dano_2_detalle.jpg",
+      "posicion": {
+        "x": 0.82,
+        "y": 0.0,
+        "z": 0.45,
+        "lado": "izquierdo"
+      },
+      "estado": "confirmado",
+      "probabilidad": 0.9,
+      "nota": "pintura saltada y chapa deformada en aleta delantera"
     }
   ],
-  "diagrama": "salida/3175GZR/3175GZR_20261128-184059/diagrama.svg"
+  "diagrama": "salida/0343KFV/0343KFV_20261128-184403/diagrama.svg"
 }

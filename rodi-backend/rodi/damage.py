@@ -11,6 +11,7 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,6 +22,7 @@ import numpy as np
 
 from .diagrama import generar_svg
 from .posicion import calcular_posicion
+from .detectors import NO_DANOS
 from .schemas import Dano, FichaEntrada, ZONAS
 
 # Ajustes de velocidad (se pueden cambiar en el .env)
@@ -146,19 +148,29 @@ def _recortar(img: np.ndarray, caja, margen: float = 0.15) -> np.ndarray:
     return img[y1:y2, x1:x2] if x2 > x1 and y2 > y1 else img
 
 
+def _pieza_clave(pieza: str) -> str:
+    """'Paragolpes_delantero' / 'parachoques delantero derecho' -> misma clave."""
+    t = unicodedata.normalize("NFKD", pieza or "").encode("ascii", "ignore").decode().lower()
+    t = t.replace("_", " ").replace("parachoques", "paragolpes").replace("capot", "capo")
+    return " ".join(t.split()[:2])
+
+
 def agrupar(detecciones, ventana_s: float = 3.0) -> list[dict]:
-    """Junta detecciones de la misma zona y tipo cercanas en el tiempo.
+    """Junta el MISMO daño visto en varios fotogramas seguidos: misma vista, tipo
+    y pieza, cercanos en el tiempo. Dos daños del mismo fotograma nunca se juntan
+    (si en un fotograma hay dos rayadas en el paragolpes, son dos daños).
 
     detecciones: lista de (frame, vista, DanoFrame).
-    Devuelve un grupo por daño real con su mejor aparición.
     """
     grupos: list[dict] = []
     for frame, vista, d in sorted(detecciones, key=lambda x: x[0].t):
+        pieza = _pieza_clave(d.pieza)
         g = next((g for g in grupos
-                  if g["zona"] == vista and g["tipo"] == d.tipo
-                  and frame.t - g["ultimo_t"] <= ventana_s), None)
+                  if g["zona"] == vista and g["tipo"] == d.tipo and g["pieza"] == pieza
+                  and frame.t - g["ultimo_t"] <= ventana_s
+                  and all(f.idx != frame.idx for f, _ in g["items"])), None)
         if g is None:
-            g = {"zona": vista, "tipo": d.tipo, "items": [], "ultimo_t": frame.t}
+            g = {"zona": vista, "tipo": d.tipo, "pieza": pieza, "items": [], "ultimo_t": frame.t}
             grupos.append(g)
         g["items"].append((frame, d))
         g["ultimo_t"] = frame.t
@@ -211,6 +223,8 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
     else:
         matricula, origen = SIN_MATRICULA, "ninguna"
     out, fecha = nueva_carpeta(salida_dir, matricula)
+    colores = [r.color for r in resultados if r.color]
+    color = Counter(colores).most_common(1)[0][0] if colores else None
 
     # Candidatos: un daño por grupo, con su mejor aparición (confianza alta y fotograma nítido).
     candidatos = []
@@ -223,7 +237,7 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
         candidatos.append((g, *max(con_caja, key=lambda x: (x[1].confianza, x[0].nitidez))))
 
     # Segunda opinión: confirma, deja "a revisar" o descarta lo que claramente no es un daño.
-    candidatos, descartados = _verificar(candidatos, detector, out)
+    candidatos, descartados = _verificar(candidatos, detector, out, color)
     if descartados:
         (out / "descartados.json").write_text(
             json.dumps(descartados, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -246,13 +260,13 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
             posicion=calcular_posicion(g["zona"], d.pieza),
             estado="confirmado" if v is None or v.probabilidad >= UMBRAL_CONFIRMADO else "revisar",
             probabilidad=round(v.probabilidad, 2) if v else None,
-            nota=v.motivo if v else "",
+            nota=(v.motivo if v and v.motivo else d.descripcion),
         ))
 
     principales = [z for z in ZONAS if z != "desconocida"]
     cubiertas = [z for z in principales if z in vistas]
     ficha = FichaEntrada(
-        matricula=matricula, matricula_origen=origen, matricula_lecturas=lecturas,
+        matricula=matricula, matricula_origen=origen, matricula_lecturas=lecturas, color=color,
         fecha=fecha, video=nombre, duracion_s=round(duracion, 2), frames_analizados=len(elegidos),
         zonas_cubiertas=cubiertas,
         zonas_sin_cobertura=[z for z in principales if z not in vistas],
@@ -268,10 +282,10 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
 VERIFICAR = os.getenv("RODI_VERIFICAR", "1") != "0"
 # probabilidad >= UMBRAL_CONFIRMADO -> "confirmado"; entre ambos -> "revisar"; < UMBRAL_DESCARTE -> fuera
 UMBRAL_CONFIRMADO = float(os.getenv("RODI_UMBRAL_CONFIRMADO", "0.65"))
-UMBRAL_DESCARTE = float(os.getenv("RODI_UMBRAL_DESCARTE", "0.25"))
+UMBRAL_DESCARTE = float(os.getenv("RODI_UMBRAL_DESCARTE", "0.4"))
 
 
-def _verificar(candidatos, detector, out: Path):
+def _verificar(candidatos, detector, out: Path, color: str | None = None):
     """Pide al detector una segunda opinión de cada candidato (en paralelo).
 
     Solo se descarta lo que el verificador ve claramente que NO es un daño
@@ -286,14 +300,17 @@ def _verificar(candidatos, detector, out: Path):
         g, frame, d = c
         marcada = _jpeg(_marcar(frame.img, d.caja, 1))
         detalle = _jpeg(_ampliar(_recortar(frame.img, d.caja, margen=0.6)))
-        return detector.verificar(marcada, detalle, d.tipo, d.pieza)
+        return detector.verificar(marcada, detalle, d.tipo, d.pieza, d.descripcion, color or "")
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         veredictos = list(pool.map(una, candidatos))
 
     aceptados, descartados = [], []
     for (g, frame, d), v in zip(candidatos, veredictos):
-        if v.probabilidad >= UMBRAL_DESCARTE:
+        # Se descarta lo que el verificador identifica como algo que NO es un daño
+        # (excremento, resina, reflejo en superficie lisa, línea de carácter, matrícula…).
+        # Un bollo con reflejo deformado lo clasifica como "dano". Lo dudoso queda "revisar".
+        if not (v.categoria in NO_DANOS and v.probabilidad < UMBRAL_DESCARTE):
             aceptados.append((g, frame, d, v))
         else:
             n = len(descartados) + 1
@@ -303,7 +320,7 @@ def _verificar(candidatos, detector, out: Path):
                         [cv2.IMWRITE_JPEG_QUALITY, 85])
             descartados.append({"id": n, "tipo": d.tipo, "pieza": d.pieza, "zona": g["zona"],
                                 "instante_s": round(frame.t, 2), "motivo": v.motivo,
-                                "probabilidad": v.probabilidad,
+                                "probabilidad": v.probabilidad, "categoria": v.categoria,
                                 "foto": f"descartados/descartado_{n}.jpg"})
     confirmados = sum(1 for *_, v in aceptados if v.probabilidad >= UMBRAL_CONFIRMADO)
     print(f"  Verificación: {confirmados} confirmados, {len(aceptados) - confirmados} a revisar, "

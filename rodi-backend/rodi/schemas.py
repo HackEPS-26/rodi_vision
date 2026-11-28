@@ -21,6 +21,7 @@ class DanoFrame(BaseModel):
     """Daño visto en un solo fotograma (salida del detector)."""
     tipo: Tipo
     pieza: str = ""                          # p. ej. "puerta trasera derecha"
+    descripcion: str = ""                    # qué se ve, p. ej. "manchas negras de pintura saltada"
     caja: Optional[list[float]] = None       # [x1, y1, x2, y2] normalizada 0-1
     confianza: float = Field(ge=0, le=1)
 
@@ -54,6 +55,7 @@ class DanoFrame(BaseModel):
 
 class FrameAnalisis(BaseModel):
     vista: Zona = "desconocida"
+    color: Optional[str] = None               # color de la pintura, referencia para los daños
     matricula: Optional[str] = None           # leída en este fotograma, si se ve
     danos: list[DanoFrame] = []
 
@@ -61,6 +63,7 @@ class FrameAnalisis(BaseModel):
 class Verificacion(BaseModel):
     """Segunda opinión del LLM sobre un daño candidato."""
     probabilidad: float = 0.5                 # de que sea un daño real
+    categoria: str = "dudoso"                 # dano | matricula | emblema | … | dudoso | sin_dano
     motivo: str = ""                          # qué ve el verificador en la zona
 
     @field_validator("probabilidad", mode="before")
@@ -104,6 +107,7 @@ class FichaEntrada(BaseModel):
     matricula: str = "SIN_MATRICULA"
     matricula_origen: Literal["video", "manual", "ninguna"] = "ninguna"
     matricula_lecturas: int = 0               # fotogramas que leyeron esa matrícula
+    color: Optional[str] = None               # color del coche (el más votado entre fotogramas)
     fecha: str = ""                           # AAAAMMDD-HHMMSS del análisis
     video: str
     duracion_s: float

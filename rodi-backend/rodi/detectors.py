@@ -18,13 +18,51 @@ from pathlib import Path
 
 from .schemas import DanoFrame, FrameAnalisis, Verificacion, ZONAS, TIPOS
 
-# v2: matrícula · v3: pre-2000 (generoso: encuentra más daños; los falsos los filtra
-# el verificador). v4/v5 eran más estrictos y perdían daños reales: se vuelve a v3.
+# v2: matrícula · v3: pre-2000 · v4/v5: demasiado estrictos (perdían daños)
+# v6: explica CÓMO se ve cada daño · v7: cajas en formato nativo de Gemini (box_2d)
+# v8: lista detallada de lo que NO es un daño (excrementos, resina, hojas, reflejos,
+#     líneas de carácter…) y cómo distinguirlo: un color distinto NO es por sí solo un daño.
 # OJO: la caché va por versión; cambiar este texto sin subir la versión reutiliza la caché.
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v8"
+
+# Criterios compartidos por el detector y el verificador.
+NO_ES_DANO = """Lo que NO es un daño (es el error más frecuente; no lo reportes):
+- Excrementos de pájaro: manchas blancas, grises, marrones o negras ENCIMA de la
+  pintura, con forma de gota o salpicadura y a veces con relieve; sobre todo en
+  capó, techo, maletero y parte alta de las puertas.
+- Resina o savia de árbol, polen, barro, polvo, gotas de agua secas: puntos o
+  manchas difuminadas o pegadas encima, sin bordes de pintura rota.
+- Hojas, ramitas o papeles pegados o cerca del coche.
+- Reflejos (árboles, cielo, nubes, edificios, farolas, otros coches, la persona
+  que graba) y brillos, cuando la superficie es lisa: las líneas reflejadas son
+  continuas y suaves. Las sombras.
+- Líneas de carácter y nervios de la carrocería: líneas largas, rectas o de
+  curva suave, que siguen la forma del coche y se repiten igual en el otro lado.
+  Aristas y cambios de plano de la chapa.
+- Juntas y huecos REGULARES entre piezas (capó, puertas, portón, paragolpes,
+  aletas), gomas y burletes.
+- Plásticos negros o grises de serie sin pintar: rejillas, molduras, faldones,
+  pasos de rueda, bajos, difusor, carcasas de antinieblas.
+- Elementos del coche: matrícula y portamatrícula, emblemas y letras, manetas,
+  sensores de aparcamiento, tapa del depósito, catadióptricos, faros y pilotos
+  intactos (el dibujo interior del faro no es un daño), lavafaros, antena.
+- La propia textura o el desgaste normal del neumático.
+
+Cómo distinguir un daño real de una mancha:
+- Un daño ROMPE o DEFORMA la superficie: la pintura tiene bordes nítidos y
+  deja ver lo de debajo (imprimación, plástico, metal), hay arañazos con
+  dirección, o la chapa está hundida (el reflejo se dobla o se corta).
+- Una mancha está ENCIMA de la pintura, sin romperla: excremento, resina, barro.
+- Un color distinto NO es por sí solo un daño: piensa primero si es suciedad,
+  un reflejo, una pieza de plástico de serie o una sombra.
+- Si no puedes señalar qué está roto o deformado, no es un daño."""
+
+PROMPT_VERSION_VERIF_BASE = PROMPT_VERSION  # el verificador cambia si cambian los criterios
 PROMPT = f"""Eres un perito de taller que revisa la entrada de un vehículo.
-En esta imagen, indica desde qué vista se ve el coche, lee su matrícula si
-se ve y enumera los daños visibles en carrocería o llantas.
+En esta imagen, indica desde qué vista se ve el coche, su color, lee su
+matrícula si se ve y enumera los daños REALES visibles en carrocería o llantas,
+también los pequeños. Igual de importante: no confundas con daños la suciedad,
+los reflejos ni las formas normales del coche.
 
 Matrícula:
 - Solo la del coche principal, tal cual aparece, sin espacios ni guiones.
@@ -35,42 +73,71 @@ Matrícula:
   · antigua (antes de 1971): 1-2 letras de provincia + hasta 6 números, p. ej. M123456
 - Si no se ve o no se lee con claridad, "matricula": null. No la inventes.
 
-Reglas:
-- Ignora reflejos, suciedad, gotas, juntas entre piezas y sombras.
-- Solo daños reales: rayadas, golpes/abolladuras, llantas rascadas.
-- Si no estás seguro, baja la confianza en lugar de inventar.
-- "caja" son coordenadas normalizadas 0-1 [x1, y1, x2, y2].
+Cómo se ve cada daño (usa el color de la pintura del coche como referencia):
+- "rayada": arañazos o roces que rompen la pintura, con bordes nítidos y a
+  menudo con dirección. En coches claros asoma algo más oscuro (imprimación,
+  plástico); en coches oscuros, algo más claro. Los desconchones (pintura
+  saltada con borde nítido, p. ej. por piedras) también son "rayada".
+- "golpe": bollo, abolladura o pieza deformada. Un bollo también refleja la luz,
+  pero su reflejo está DEFORMADO: las líneas reflejadas se doblan, ondulan o
+  cortan de forma irregular. Un paragolpes desencajado, hundido o con un hueco
+  IRREGULAR respecto a la aleta también es "golpe".
+- "llanta_rascada": arañazos o zonas peladas en el borde o los radios de la llanta.
+- "otro": faro o piloto roto, plástico roto o agrietado, pieza que falta.
+- Donde suelen estar: esquinas y parte baja de los paragolpes, junto a los pasos
+  de rueda, bordes de las llantas y puertas (golpes de aparcamiento).
+- Cada daño por separado: si en la misma pieza hay una rayada y un golpe, son dos.
+
+{NO_ES_DANO}
+
+- "box_2d": caja ajustada al daño en formato [ymin, xmin, ymax, xmax], con
+  enteros de 0 a 1000 (0,0 = esquina superior izquierda de la imagen).
+- "confianza": lo seguro que estás de que es un daño (no la omitas por dudar).
+- "descripcion": qué se ve, en pocas palabras (p. ej. "manchas negras de pintura saltada").
 
 Valores permitidos:
 - vista: {", ".join(ZONAS)}
 - tipo: {", ".join(TIPOS)}
 
 Devuelve SOLO JSON, sin texto extra:
-{{"vista": "...", "matricula": "1234BCD" | null, "danos": [{{"tipo": "...", "pieza": "...", "caja": [x1,y1,x2,y2], "confianza": 0.0}}]}}
+{{"vista": "...", "color": "blanco", "matricula": "1234BCD" | null, "danos": [{{"tipo": "...", "pieza": "...", "descripcion": "...", "box_2d": [ymin,xmin,ymax,xmax], "confianza": 0.0}}]}}
 Si no hay daños: "danos": []."""
 
-PROMPT_VERIF_VERSION = "v3"
-PROMPT_VERIF = """Eres un perito de taller revisando el trabajo de un sistema automático
-que a veces confunde otras cosas con daños.
+# Categorías que el verificador puede usar para DESCARTAR un candidato.
+# "reflejo" solo vale para superficies lisas: un bollo (reflejo deformado) es "dano".
+NO_DANOS = ["excremento_pajaro", "suciedad_o_resina", "hoja", "reflejo", "linea_de_caracter",
+            "junta_entre_piezas", "plastico_de_serie", "matricula", "emblema", "maneta",
+            "sensor", "tapa_deposito", "faro_o_piloto_intacto", "sin_dano"]
 
-Imagen 1: el coche completo; la elipse amarilla numerada marca la zona sospechosa
+PROMPT_VERIF_VERSION = "v5-" + PROMPT_VERSION_VERIF_BASE
+PROMPT_VERIF = """Eres un perito de taller revisando un posible daño de un coche de color {color}.
+
+Imagen 1: el coche completo; la elipse amarilla numerada marca la zona
 (la elipse la hemos dibujado nosotros, no es parte del coche).
-Imagen 2: zoom de esa misma zona.
+Imagen 2: zoom de esa misma zona, sin marcas.
 
-El sistema dice que ahí hay: {tipo} en {pieza}.
+Un primer sistema, que a menudo se equivoca, dice que ahí hay: {tipo} en {pieza}
+({descripcion}). Tu trabajo es comprobarlo con ojo crítico.
 
-Estima la probabilidad (0 a 1) de que DENTRO de la zona marcada haya un daño
-físico real: pintura rayada o levantada, roce, chapa deformada, plástico roto o
-llanta arañada. Los daños leves (una rayada fina, un roce) también cuentan.
+Qué SÍ es un daño:
+- Rayada o desconchón: la pintura está rota, con bordes nítidos, y deja ver lo de
+  debajo (imprimación, plástico, metal); los arañazos suelen tener dirección.
+- Golpe o bollo: la superficie está hundida o deformada. Un bollo también
+  refleja la luz, pero el reflejo se dobla, se ondula o se corta de forma
+  irregular: eso es "dano", no "reflejo". Un paragolpes desencajado o con un
+  hueco irregular respecto a la aleta también es un golpe.
+- Llanta rascada: el borde o los radios tienen zonas peladas o arañadas.
+- Faro o piloto roto, plástico roto o agrietado.
 
-Guía:
-- 0.0-0.2: claramente NO es un daño: es la matrícula, un emblema o logo, una
-  maneta, un sensor, la tapa del depósito, una junta normal entre piezas, una
-  hoja, o un reflejo evidente; o en la zona no hay nada.
-- 0.3-0.6: dudoso: podría ser un daño o un reflejo/suciedad; no se distingue bien.
-- 0.7-1.0: se ve un daño.
+""" + NO_ES_DANO.replace("{", "{{").replace("}", "}}") + """
 
-Devuelve SOLO JSON: {{"probabilidad_dano": 0.0, "que_es": "qué hay en la zona, en pocas palabras"}}"""
+Clasifica qué hay en la zona con "categoria", eligiendo UNA de:
+- "dano": hay un daño real (aunque sea leve)
+- {no_danos}: es eso, no un daño
+- "dudoso": de verdad no se distingue si es un daño o no
+
+Devuelve SOLO JSON:
+{{"categoria": "...", "probabilidad_dano": 0.0, "que_es": "qué hay en la zona, en pocas palabras"}}"""
 
 
 class MockDetector:
@@ -156,11 +223,16 @@ class GeminiDetector:
         self._cache(imagen_jpeg, modelo).write_text(resultado.model_dump_json())
         return resultado
 
-    def verificar(self, marcada_jpeg: bytes, detalle_jpeg: bytes, tipo: str, pieza: str) -> Verificacion:
-        """Segunda opinión sobre un daño candidato: ¿es real o un reflejo/textura?"""
+    def verificar(self, marcada_jpeg: bytes, detalle_jpeg: bytes, tipo: str, pieza: str,
+                  descripcion: str = "", color: str = "") -> Verificacion:
+        """Segunda opinión sobre un daño candidato."""
         from google.genai import types
 
-        clave = hashlib.sha1(marcada_jpeg + detalle_jpeg + tipo.encode() + pieza.encode()
+        texto_prompt = PROMPT_VERIF.format(
+            tipo=tipo.replace("_", " "), pieza=pieza or "la carrocería",
+            descripcion=descripcion or "sin descripción", color=color or "desconocido",
+            no_danos=", ".join(f'"{x}"' for x in NO_DANOS))
+        clave = hashlib.sha1(marcada_jpeg + detalle_jpeg + texto_prompt.encode()
                              + PROMPT_VERIF_VERSION.encode()).hexdigest()
         f = self.cache / f"verif_{clave}.json"
         if f.exists():
@@ -168,7 +240,7 @@ class GeminiDetector:
         texto, _ = self._llamar([
             types.Part.from_bytes(data=marcada_jpeg, mime_type="image/jpeg"),
             types.Part.from_bytes(data=detalle_jpeg, mime_type="image/jpeg"),
-            PROMPT_VERIF.format(tipo=tipo.replace("_", " "), pieza=pieza or "la carrocería"),
+            texto_prompt,
         ])
         resultado = _parsear_verificacion(texto)
         f.write_text(resultado.model_dump_json())
@@ -232,7 +304,11 @@ def _parsear_verificacion(texto: str) -> Verificacion:
     m = re.search(r"\{.*\}", texto, re.S)
     try:
         datos = json.loads(m.group(0)) if m else {}
-        return Verificacion(probabilidad=datos.get("probabilidad_dano", 0.5),
+        categoria = str(datos.get("categoria", "dudoso")).strip().lower().replace(" ", "_")
+        if categoria not in NO_DANOS + ["dano", "dudoso"]:
+            # variantes ("excremento", "reflejo_normal", "suciedad"…) -> categoría conocida
+            categoria = next((n for n in NO_DANOS if n.split("_")[0] in categoria), "dudoso")
+        return Verificacion(probabilidad=datos.get("probabilidad_dano", 0.5), categoria=categoria,
                             motivo=str(datos.get("que_es", ""))[:200])
     except Exception:
         # respuesta ilegible: no se descarta, queda "a revisar"
@@ -257,13 +333,24 @@ def _parsear(texto: str) -> FrameAnalisis:
             continue
         if d.get("tipo") not in TIPOS:
             d["tipo"] = "otro"
+        # Formato nativo de Gemini: box_2d = [ymin, xmin, ymax, xmax] en 0-1000.
+        # Se pasa a nuestra "caja" [x1, y1, x2, y2] en 0-1.
+        b = d.pop("box_2d", None)
+        if isinstance(b, (list, tuple)) and len(b) == 4:
+            try:
+                ymin, xmin, ymax, xmax = (float(x) for x in b)
+                d["caja"] = [xmin / 1000, ymin / 1000, xmax / 1000, ymax / 1000]
+            except (TypeError, ValueError):
+                pass
         try:
             danos.append(DanoFrame.model_validate(d))
         except Exception:
             pass
     matricula = datos.get("matricula")
     matricula = re.sub(r"[^A-Za-z0-9]", "", matricula).upper() if isinstance(matricula, str) else ""
-    return FrameAnalisis(vista=vista, matricula=matricula or None, danos=danos)
+    color = datos.get("color")
+    color = color.strip().lower()[:30] if isinstance(color, str) and color.strip() else None
+    return FrameAnalisis(vista=vista, color=color, matricula=matricula or None, danos=danos)
 
 
 def crear_detector(nombre: str | None = None):
