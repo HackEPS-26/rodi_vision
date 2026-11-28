@@ -695,6 +695,23 @@ def choose_model3d(plate: str, body: Model3DChoice, background: BackgroundTasks)
     return get_vehicle(row["plate"])
 
 
+@app.post("/api/read-plate")
+def read_plate_photo(photo: UploadFile = File(...)):
+    """Lee la matrícula de una foto (para no tener que escribirla con guantes)."""
+    tmp = DATA / f"plate_{uuid.uuid4().hex[:8]}.jpg"
+    with tmp.open("wb") as f:
+        shutil.copyfileobj(photo.file, f)
+    try:
+        plate = ai_vision.read_plate(tmp)
+    except ai_vision.VisionError as e:
+        raise HTTPException(502, str(e))
+    finally:
+        tmp.unlink(missing_ok=True)
+    if not plate:
+        raise HTTPException(422, "No se ve la matrícula en la foto. Acércate y que salga recta.")
+    return {"plate": plate}
+
+
 @app.get("/api/status")
 def status():
     """Qué servicios externos están configurados."""

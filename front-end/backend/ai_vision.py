@@ -225,3 +225,27 @@ def estimate_tread(image: Path) -> dict:
         "notes": r.get("notes"),
         "source": "ia_estimate",
     }
+
+
+# ---------------- Matrícula desde una foto ----------------
+
+PLATE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "plate": {"type": "STRING", "description": "matrícula sin espacios ni guiones, p. ej. 1234BCD"},
+        "visible": {"type": "BOOLEAN"},
+    },
+    "required": ["plate", "visible"],
+}
+
+
+def read_plate(image: Path) -> Optional[str]:
+    """Lee la matrícula española de la foto del coche. None si no se ve."""
+    import re as _re
+    r = _ask("La foto muestra un coche o su matrícula. Transcribe la matrícula española EXACTAMENTE (formato actual "
+             "'1234 BCD' o antiguo provincial 'L 1234 AB'). Devuélvela sin espacios ni guiones. Si no se ve, visible=false.",
+             image, PLATE_SCHEMA)
+    plate = _re.sub(r"[^A-Z0-9]", "", (r.get("plate") or "").upper())
+    if not r.get("visible") or not plate:
+        return None
+    return plate
