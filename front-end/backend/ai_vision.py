@@ -463,9 +463,11 @@ TREAD_SCHEMA = {
 TWI_MM = 1.6  # altura del testigo de desgaste sobre el fondo del surco (Reglamento CEPE R30)
 
 
-def twi_depth(m: dict, size: tuple) -> Optional[float]:
+def twi_depth(m: dict, size: tuple, mm_per_px: Optional[float] = None) -> Optional[float]:
     """Profundidad por proporción con el testigo: 1,6 × |bottom→top| / |bottom→twi_top|.
-    Las coordenadas vienen en 0-1000 por eje: se pasan a píxeles para que la proporción sea real."""
+    Las coordenadas vienen en 0-1000 por eje: se pasan a píxeles para que la proporción sea real.
+    Se descartan marcas imposibles (la IA a veces se inventa puntos): la pared de un surco mide
+    pocos mm, así que no puede ocupar más del 8 % de la altura de la foto ni más de ~12 mm reales."""
     try:
         W, H = size
         pt = lambda k: (float(m[k][0]) * W / 1000, float(m[k][1]) * H / 1000)  # noqa: E731
@@ -475,6 +477,10 @@ def twi_depth(m: dict, size: tuple) -> Optional[float]:
     dist = lambda p, q: ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2) ** 0.5  # noqa: E731
     total, twi = dist(b, t), dist(b, w)
     if twi < 3 or total < twi:  # testigo invisible o más alto que el taco: lectura no válida
+        return None
+    if total > 0.08 * H:  # una pared de surco no ocupa tanto: marcas inventadas
+        return None
+    if mm_per_px and total * mm_per_px > 12:
         return None
     depth = TWI_MM * total / twi
     return round(depth, 1) if depth <= 12 else None
@@ -606,14 +612,6 @@ def estimate_tread(image: Path, attempts: int = 2, lidar: Optional[dict] = None,
         img_size = ImageOps.exif_transpose(Image.open(image)).size
     except Exception:
         img_size = None
-    twi_marks, by_zone = [], {}
-    for r in visible:
-        for m in (r.get("twi") or []) if img_size else []:
-            dep = twi_depth(m, img_size)
-            if dep is not None and m.get("zone") in ("inner", "center", "outer"):
-                twi_marks.append({**m, "depth_mm": dep})
-                by_zone.setdefault(m["zone"], []).append(dep)
-    twi_zones = {z: round(min(top, sum(v) / len(v)), 1) for z, v in by_zone.items()}
     # Escala de la foto por el ancho real de la banda (si la IA ha marcado sus bordes)
     scale = None
     if dim and img_size:
@@ -628,6 +626,14 @@ def estimate_tread(image: Path, attempts: int = 2, lidar: Optional[dict] = None,
                     break
             except (KeyError, TypeError, ValueError):
                 continue
+    twi_marks, by_zone = [], {}
+    for r in visible:
+        for m in (r.get("twi") or []) if img_size else []:
+            dep = twi_depth(m, img_size, scale)
+            if dep is not None and m.get("zone") in ("inner", "center", "outer"):
+                twi_marks.append({**m, "depth_mm": dep})
+                by_zone.setdefault(m["zone"], []).append(dep)
+    twi_zones = {z: round(min(top, sum(v) / len(v)), 1) for z, v in by_zone.items()}
     mm.update(twi_zones)  # donde hay testigo, manda el cálculo
     source = "testigo" if twi_zones else ("ia_estimate+lidar" if lidar else "ia_estimate")
     reference = visible[0].get("reference")
