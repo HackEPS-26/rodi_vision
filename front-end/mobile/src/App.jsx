@@ -134,6 +134,8 @@ function VehicleLine({ vehicle }) {
 
 // ---------------------------------------------------------------- App
 
+lidarAvailable(); // comprobar al arrancar (sale en el registro de la app)
+
 export default function App() {
   // home | settings | new | vehicles | vehicle | inspection | sizes | wear | video
   // Enlaces directos (útiles para la demo): #vehicle=0343KFV o #inspection=<id>

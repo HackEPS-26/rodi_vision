@@ -10,7 +10,9 @@ export async function lidarAvailable() {
   if (!Capacitor.isNativePlatform()) return (cached = false);
   try {
     cached = !!(await TreadScan.isAvailable()).available;
-  } catch {
+    console.log("[lidar] disponible:", cached);
+  } catch (e) {
+    console.warn("[lidar] el plugin TreadScan no responde:", e?.message || e);
     cached = false;
   }
   return cached;
