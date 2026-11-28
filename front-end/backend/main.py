@@ -266,6 +266,35 @@ def lookup(plate: str, remote: bool = True, force: bool = False):
     return {"plate": p, "known": known, "external": external, "error": error, "provider": available_provider()}
 
 
+@app.get("/api/dashboard")
+def dashboard():
+    """Resumen para el panel del taller: cifras, últimas inspecciones y coches que requieren atención."""
+    today = datetime.now().date().isoformat()
+    with db() as c:
+        vehicles = {r["plate"]: dict(r) for r in c.execute("SELECT * FROM vehicles")}
+        rows = c.execute("SELECT id FROM inspections ORDER BY created_at DESC").fetchall()
+    inspections = [inspection_summary(load(r["id"])) | {"plate": load(r["id"])["plate"]} for r in rows]
+    latest = {}
+    for i in inspections:  # la más reciente de cada vehículo
+        latest.setdefault(i["plate"], i)
+    def with_vehicle(i):
+        v = vehicles.get(i["plate"], {})
+        return {**i, "brand": v.get("brand"), "model": v.get("model"), "year": v.get("year")}
+    attention = [with_vehicle(i) for i in latest.values() if i["report_status"] in ("change", "illegal")]
+    return {
+        "counts": {
+            "vehicles": len(vehicles),
+            "inspections": len(inspections),
+            "today": sum(1 for i in inspections if i["created_at"].startswith(today)),
+            "in_progress": sum(1 for i in latest.values() if i["status"] != "completed"),
+            "attention": len(attention),
+        },
+        "recent": [with_vehicle(i) for i in inspections[:10]],
+        "attention": attention,
+        "in_progress": [with_vehicle(i) for i in latest.values() if i["status"] != "completed"],
+    }
+
+
 @app.get("/api/vehicles")
 def list_vehicles(q: str = ""):
     like = f"%{q.strip()}%"
