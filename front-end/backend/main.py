@@ -30,6 +30,7 @@ from n1_parser import parse_tyre_code, tread_status
 from n4_report import build_report
 from vehicle_lookup import PlateNotFound, available_provider, lookup_plate
 from vehicle_style import body_type, color_hex
+import damage_video
 import model_match
 import sketchfab
 
@@ -87,6 +88,13 @@ with db() as c:
         p = norm_plate(row["plate"])
         c.execute("UPDATE inspections SET plate = ? WHERE id = ?", (p, row["id"]))
         c.execute("INSERT OR IGNORE INTO vehicles (plate, created_at) VALUES (?, ?)", (p, row["created_at"]))
+    # Análisis de vídeo cortados por un reinicio del servidor: que se puedan relanzar
+    for row in c.execute("SELECT id, data FROM inspections WHERE data LIKE '%\"analyzing\"%'").fetchall():
+        d = json.loads(row["data"])
+        va = d.get("video_analysis") or {}
+        if va.get("status") == "analyzing":
+            va.update(status="error", error="El análisis se interrumpió (reinicio del servidor). Vuelve a lanzarlo.")
+            c.execute("UPDATE inspections SET data = ? WHERE id = ?", (json.dumps(d, ensure_ascii=False), row["id"]))
 
 
 def load(inspection_id: str) -> dict:
@@ -233,6 +241,8 @@ def inspection_summary(insp: dict) -> dict:
         "report_status": r["status"], "report_status_label": r["status_label"],
         "headline": r["headline"], "measured": r["measured"],
         "has_video": bool(insp.get("video")),
+        "damages": len([d for d in insp.get("damages") or [] if d.get("status") != "dismissed"]),
+        "video_status": (insp.get("video_analysis") or {}).get("status"),
     }
 
 
@@ -758,11 +768,80 @@ def status():
             "claude_fallback": claude_cli.status()}
 
 
+def video_job(inspection_id: str, video_url: str) -> None:
+    """N5: analiza el vídeo de 360° (motor de rodi-backend) y guarda los daños en la inspección."""
+    try:
+        insp = load(inspection_id)
+        out = UPLOADS / inspection_id / "n5"
+        damages, analysis = damage_video.analyze(photo_path(video_url), out, UPLOADS, plate=insp["plate"])
+        error = None
+    except Exception as e:  # nunca dejarlo en "analyzing"
+        damages, analysis, error = None, None, str(e) or type(e).__name__
+    with LOCK:
+        try:
+            insp = load(inspection_id)
+        except HTTPException:
+            return
+        if insp.get("video") != video_url:
+            return  # se ha subido otro vídeo mientras tanto
+        prev = insp.get("video_analysis") or {}
+        if error:
+            insp["video_analysis"] = {**prev, "status": "error", "error": error}
+        else:
+            insp["damages"] = damages
+            insp["video_analysis"] = {**analysis, "started_at": prev.get("started_at"),
+                                      "finished_at": datetime.now().isoformat(timespec="seconds")}
+        save(insp)
+
+
+def start_video_analysis(insp: dict, background: BackgroundTasks) -> None:
+    insp["damages"] = []
+    if not damage_video.available():
+        insp["video_analysis"] = {"status": "unavailable", "error": damage_video.IMPORT_ERROR or "IA no configurada"}
+        return
+    insp["video_analysis"] = {"status": "analyzing", "started_at": datetime.now().isoformat(timespec="seconds")}
+    background.add_task(video_job, insp["id"], insp["video"])
+
+
 @app.post("/api/inspections/{inspection_id}/video")
-def upload_video(inspection_id: str, video: UploadFile = File(...)):
+def upload_video(inspection_id: str, background: BackgroundTasks, video: UploadFile = File(...)):
     with LOCK:
         insp = load(inspection_id)
         insp["video"] = store_file(inspection_id, video, "walkaround")
+        start_video_analysis(insp, background)
+        save(insp)
+    return insp
+
+
+@app.post("/api/inspections/{inspection_id}/video/analyze")
+def reanalyze_video(inspection_id: str, background: BackgroundTasks):
+    with LOCK:
+        insp = load(inspection_id)
+        if not insp.get("video"):
+            raise HTTPException(400, "Esta inspección no tiene vídeo")
+        if (insp.get("video_analysis") or {}).get("status") == "analyzing":
+            return insp
+        start_video_analysis(insp, background)
+        save(insp)
+    return insp
+
+
+class DamageReview(BaseModel):
+    status: str  # confirmed | dismissed | review
+
+
+@app.post("/api/inspections/{inspection_id}/damages/{damage_id}")
+def review_damage(inspection_id: str, damage_id: int, body: DamageReview):
+    """El mecánico confirma o descarta un daño (sobre todo los que la IA deja «a revisar»)."""
+    if body.status not in ("confirmed", "dismissed", "review"):
+        raise HTTPException(400, "Estado no válido")
+    with LOCK:
+        insp = load(inspection_id)
+        d = next((d for d in insp.get("damages") or [] if d.get("id") == damage_id), None)
+        if not d:
+            raise HTTPException(404, "Daño no encontrado")
+        d["status"] = body.status
+        d["reviewed"] = body.status != d.get("ai_status")
         save(insp)
     return insp
 
@@ -806,7 +885,8 @@ def get_report(inspection_id: str, request: Request):
         "tread": {pos: t.get("tread_photo") for pos, t in insp["tyres"].items() if t.get("tread_photo")},
         "video": insp.get("video"),
     }
-    report["damages"] = insp.get("damages") or []
+    report["damages"] = [d for d in insp.get("damages") or [] if d.get("status") != "dismissed"]
+    report["video_analysis"] = insp.get("video_analysis")
     report["completed"] = insp.get("status") == "completed"
     return report
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, getApiUrl, setApiUrl } from "./api";
 import Car3D from "./components/Car3D";
 import { buzz, keepAwake, rememberInspection, rememberedInspection } from "./feedback";
-import { sizeFromReport, wheelsFromReport } from "@shared/car3d.js";
+import { damagesFromReport, sizeFromReport, wheelsFromReport } from "@shared/car3d.js";
 
 const POSITIONS = [
   { id: "front_left", label: "Delantera izquierda", short: "DI" },
@@ -644,7 +644,7 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
   const [error, setError] = useState("");
   const [showQr, setShowQr] = useState(false);
 
-  useEffect(() => {
+  const reload = () =>
     Promise.all([api.inspection(id), api.report(id)]).then(
       ([i, r]) => {
         setInsp(i);
@@ -652,7 +652,23 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
       },
       (e) => setError(e.message),
     );
-  }, [id]);
+  useEffect(() => {
+    reload();
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Mientras la IA analiza el vídeo de 360°, refrescar cada 4 s
+  const videoBusy = insp?.video_analysis?.status === "analyzing";
+  useEffect(() => {
+    if (!videoBusy) return;
+    const t = setInterval(() => {
+      Promise.all([api.inspection(id), api.report(id)]).then(([i, r]) => {
+        setInsp(i);
+        setReport(r);
+        if (i.video_analysis?.status === "done") buzz("ok");
+      }, () => {});
+    }, 4000);
+    return () => clearInterval(t);
+  }, [videoBusy, id]);
 
   if (error) return <p className="error">{error}</p>;
   if (!insp || !report) return <p className="muted">Cargando…</p>;
@@ -689,7 +705,9 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
         color={report.vehicle?.color_hex}
         wheels={wheelsFromReport(report)}
         sizeLabel={sizeFromReport(report)}
-        hud={insp.plate}
+        damages={damagesFromReport(report)}
+        scanning={videoBusy}
+        hud={videoBusy ? `${insp.plate} · buscando daños` : insp.plate}
         height={220}
       />
       <div className="two">
@@ -700,6 +718,8 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
           Abrir informe
         </a>
       </div>
+
+      <DamagesPanel insp={insp} onChange={(i) => (setInsp(i), api.report(id).then(setReport, () => {}))} />
 
       {showQr && (
         <button className="qr-full" onClick={() => setShowQr(false)} aria-label="Cerrar">
@@ -722,6 +742,185 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
         )}
       </ActionBar>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- N5: daños del vídeo
+
+const ZONE_SHORT = {
+  frontal: "frontal", trasera: "trasera", lateral_izquierdo: "lateral izq.", lateral_derecho: "lateral der.",
+  tres_cuartos_delantero_izquierdo: "del. izq.", tres_cuartos_delantero_derecho: "del. der.",
+  tres_cuartos_trasero_izquierdo: "tras. izq.", tres_cuartos_trasero_derecho: "tras. der.",
+};
+const COVER_ORDER = [
+  "frontal", "tres_cuartos_delantero_derecho", "lateral_derecho", "tres_cuartos_trasero_derecho",
+  "trasera", "tres_cuartos_trasero_izquierdo", "lateral_izquierdo", "tres_cuartos_delantero_izquierdo",
+];
+
+function DamagesPanel({ insp, onChange }) {
+  const va = insp.video_analysis;
+  const [busy, setBusy] = useState(null);
+  const [zoom, setZoom] = useState(null);
+  const [showDiscarded, setShowDiscarded] = useState(false);
+  if (!insp.video) return null;
+
+  const act = async (key, fn) => {
+    setBusy(key);
+    try {
+      onChange(await fn());
+      buzz("ok");
+    } catch {
+      buzz("error");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const retry = () => act("retry", () => api.reanalyzeVideo(insp.id));
+  const damages = insp.damages || [];
+  const visible = damages.filter((d) => d.status !== "dismissed");
+  const dismissed = damages.filter((d) => d.status === "dismissed");
+  const toReview = visible.filter((d) => d.status === "review").length;
+
+  return (
+    <section className="card damages">
+      <h2>
+        Carrocería <small>· vuelta 360°</small>
+      </h2>
+
+      {(!va || va.status === "analyzing") && (
+        <div className="dmg-busy">
+          <span className="spinner" />
+          <div>
+            <b>Buscando daños en el vídeo…</b>
+            <small>La IA revisa cada fotograma y confirma cada daño con una segunda opinión. Puedes seguir trabajando: el resultado aparece aquí solo.</small>
+          </div>
+        </div>
+      )}
+
+      {va && (va.status === "error" || va.status === "unavailable") && (
+        <div className="dmg-error">
+          <p className="error">{va.error || "No se ha podido analizar el vídeo"}</p>
+          {va.status === "error" && (
+            <button className="btn retry" onClick={retry} disabled={busy === "retry"}>
+              {busy === "retry" ? "Lanzando…" : "↻ Volver a analizar"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {va && va.status === "done" && (
+        <>
+          <div className={`dmg-summary ${visible.length ? "has" : "none"}`}>
+            <b>{visible.length ? `${visible.length} daño${visible.length > 1 ? "s" : ""} a la entrada` : "Sin daños visibles"}</b>
+            <small>
+              {toReview ? `${toReview} por confirmar · ` : ""}
+              {va.frames_analyzed} fotogramas · {Math.round(va.duration_s)} s
+            </small>
+          </div>
+
+          <div className="coverage" aria-label={`Cobertura ${va.coverage_pct}%`}>
+            {COVER_ORDER.map((z) => (
+              <span key={z} className={va.zones_covered.includes(z) ? "on" : ""} title={ZONE_SHORT[z]} />
+            ))}
+            <small>
+              Cobertura {va.coverage_pct}%
+              {va.zones_missing.length ? ` · sin ver: ${va.zones_missing.map((z) => ZONE_SHORT[z]).join(", ")}` : ""}
+            </small>
+          </div>
+
+          {va.plate_read && (
+            <p className={`plate-check ${va.plate_match === false ? "bad" : "good"}`}>
+              {va.plate_match === false ? "⚠︎" : "✓"} Matrícula en el vídeo: <span className="plate">{va.plate_read}</span>
+              {va.plate_match === false && " · no coincide con la inspección"}
+            </p>
+          )}
+
+          <ul className="dmg-list">
+            {visible.map((d) => (
+              <li key={d.id} className={`dmg st-${d.status}`}>
+                <button className="dmg-photo" onClick={() => setZoom(d)} aria-label={`Ver foto del daño ${d.id}`}>
+                  <img src={getApiUrl() + (d.photo_detail || d.photo)} alt="" loading="lazy" />
+                  <i>{d.id}</i>
+                </button>
+                <div className="dmg-info">
+                  <b>
+                    {d.type_label} · {d.part || d.zone_label}
+                  </b>
+                  <small>{d.note}</small>
+                  <span className={`tag ${d.status === "review" ? "warn" : ""}`}>
+                    {d.status === "review" ? "Por confirmar" : d.reviewed ? "Confirmado por el taller" : "Confirmado por la IA"}
+                    {d.probability != null && ` · ${Math.round(d.probability * 100)}%`}
+                  </span>
+                  <div className="dmg-actions">
+                    {d.status !== "confirmed" && (
+                      <button className="btn small ok" disabled={!!busy} onClick={() => act(d.id, () => api.reviewDamage(insp.id, d.id, "confirmed"))}>
+                        ✓ Es un daño
+                      </button>
+                    )}
+                    <button className="btn small ghost" disabled={!!busy} onClick={() => act(d.id, () => api.reviewDamage(insp.id, d.id, "dismissed"))}>
+                      ✕ No es un daño
+                    </button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {dismissed.length > 0 && (
+            <details className="dmg-dismissed">
+              <summary>Descartados por el taller ({dismissed.length})</summary>
+              {dismissed.map((d) => (
+                <p key={d.id}>
+                  {d.id} · {d.type_label} · {d.part}{" "}
+                  <button className="link" onClick={() => act(d.id, () => api.reviewDamage(insp.id, d.id, d.ai_status))}>
+                    Recuperar
+                  </button>
+                </p>
+              ))}
+            </details>
+          )}
+
+          {(va.warnings || []).filter((w) => !w.startsWith("Zonas sin ver")).map((w) => (
+            <p key={w} className="muted small">
+              ⚠︎ {w}
+            </p>
+          ))}
+
+          {va.discarded?.length > 0 && (
+            <button className="link small" onClick={() => setShowDiscarded(!showDiscarded)}>
+              {showDiscarded ? "Ocultar" : "Ver"} lo que la IA ha descartado ({va.discarded.length})
+            </button>
+          )}
+          {showDiscarded && (
+            <ul className="dmg-discarded">
+              {va.discarded.map((x, i) => (
+                <li key={i}>
+                  {x.photo && <img src={getApiUrl() + x.photo} alt="" loading="lazy" onClick={() => setZoom({ photo: x.photo, type_label: x.type_label, part: x.part, note: x.reason })} />}
+                  <small>
+                    <b>{x.part}</b> · {x.reason}
+                  </small>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <button className="link small" onClick={retry} disabled={busy === "retry"}>
+            ↻ Volver a analizar el vídeo
+          </button>
+        </>
+      )}
+
+      {zoom && (
+        <button className="qr-full photo-full" onClick={() => setZoom(null)} aria-label="Cerrar">
+          <img src={getApiUrl() + zoom.photo} alt="" />
+          <b>
+            {zoom.id ? `${zoom.id} · ` : ""}
+            {zoom.type_label} · {zoom.part}
+          </b>
+          {zoom.note && <small>{zoom.note}</small>}
+        </button>
+      )}
+    </section>
   );
 }
 

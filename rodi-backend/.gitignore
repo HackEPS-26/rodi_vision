@@ -1,0 +1,8 @@
+# Datos de Rodi: NO se publican
+data/
+salida/
+.cache/
+.env
+.venv/
+__pycache__/
+*.pyc

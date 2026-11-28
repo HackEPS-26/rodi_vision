@@ -9,8 +9,8 @@
 </script>
 <script type="module">
   // Coche 3D (shared/car3d.js), el mismo de la app y del informe
-  import { createCarViewer, sizeFromReport, wheelsFromReport } from "/shared/car3d.js";
-  window.car3d = { createCarViewer, sizeFromReport, wheelsFromReport };
+  import { createCarViewer, damagesFromReport, sizeFromReport, wheelsFromReport } from "/shared/car3d.js";
+  window.car3d = { createCarViewer, damagesFromReport, sizeFromReport, wheelsFromReport };
   window.dispatchEvent(new Event("car3d-ready"));
 </script>
 <style>
@@ -145,6 +145,25 @@
   .qr { text-align: center; font-size: .75rem; color: var(--muted); }
   .qr img { width: 140px; height: 140px; display: block; margin: 0 auto 4px; }
   video { width: 100%; max-height: 300px; border-radius: 8px; background: #000; margin-top: 12px; }
+  .dmgbox { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; font-size: .86rem; }
+  .dmgbox.busy { background: var(--plan-soft); border-color: transparent; }
+  .dmgbox.err { background: var(--illegal-soft); border-color: transparent; }
+  .dmgbox h4 { margin: 0 0 8px; font-size: .92rem; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  .dmgbox h4 .muted { font-weight: 500; font-size: .8rem; }
+  .dmgbox .bad { color: var(--illegal); }
+  .dmgbox .cover { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin-bottom: 10px; }
+  .dmgbox .cover span { font-size: .64rem; text-align: center; padding: 3px 0; border-radius: 4px; background: var(--none-soft); color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .dmgbox .cover span.on { background: var(--ok-soft); color: var(--ok); font-weight: 700; }
+  .dmgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 6px; }
+  .dmg { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .dmg a { position: relative; display: block; }
+  .dmg img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; display: block; background: var(--none-soft); }
+  .dmg i { position: absolute; left: 6px; top: 6px; width: 22px; height: 22px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--ink); font: 900 11px/18px system-ui, sans-serif; font-style: normal; text-align: center; color: var(--ink); }
+  .dmg small { color: var(--muted); font-size: .76rem; }
+  .dmg.review img { outline: 3px dashed var(--plan); outline-offset: -3px; }
+  .dmg.dismissed { opacity: .5; }
+  .dmg .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .dmg .row button { padding: 4px 8px; font-size: .76rem; }
   .confirm { background: var(--illegal-soft); border-radius: 10px; padding: 10px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; font-size: .9rem; }
   .cands { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin: 10px 0; }
   .cand { flex-direction: column; align-items: stretch; text-align: left; gap: 3px; padding: 8px; font-weight: 500; white-space: normal; }
@@ -504,6 +523,7 @@ async function draw3d(v) {
       if (!viewer3d || !document.body.contains(box)) return;
       viewer3d.setWheels(window.car3d.wheelsFromReport(r));
       viewer3d.setSizeLabel(window.car3d.sizeFromReport(r));
+      viewer3d.setDamages(window.car3d.damagesFromReport(r, true));
     } catch { /* sin informe */ }
   }
 }
@@ -553,6 +573,34 @@ function wheelBox(pos, t, rt) {
   </div>`;
 }
 
+// N5: daños del vídeo de 360° (motor de rodi-backend). El taller confirma o descarta los dudosos.
+const ZS = { frontal: "Frontal", tres_cuartos_delantero_derecho: "Del. der.", lateral_derecho: "Lateral der.", tres_cuartos_trasero_derecho: "Tras. der.",
+  trasera: "Trasera", tres_cuartos_trasero_izquierdo: "Tras. izq.", lateral_izquierdo: "Lateral izq.", tres_cuartos_delantero_izquierdo: "Del. izq." };
+function damagesBlock(full) {
+  const va = full.video_analysis;
+  if (!va) return "";
+  if (va.status === "analyzing") return `<div class="dmgbox busy">Analizando el vídeo con IA… (fotogramas nítidos → daños → segunda opinión)</div>`;
+  if (va.status !== "done") return `<div class="dmgbox err">${esc(va.error || "No se ha podido analizar el vídeo")} ${va.status === "error" ? `<button data-reanalyze="${full.id}">Volver a analizar</button>` : ""}</div>`;
+  const D = full.damages || [];
+  const live = D.filter((d) => d.status !== "dismissed");
+  return `<div class="dmgbox">
+    <h4>Carrocería · ${live.length ? `${live.length} daño${live.length > 1 ? "s" : ""}` : "sin daños visibles"}
+      <span class="muted">${va.frames_analyzed} fotogramas · ${Math.round(va.duration_s)} s · cobertura ${va.coverage_pct}%${va.plate_read ? ` · matrícula leída <b class="${va.plate_match === false ? "bad" : ""}">${esc(va.plate_read)}</b>` : ""}</span></h4>
+    <div class="cover">${Object.keys(ZS).map((z) => `<span class="${va.zones_covered.includes(z) ? "on" : ""}" title="${ZS[z]}">${ZS[z]}</span>`).join("")}</div>
+    <div class="dmgs">${D.map((d) => `<div class="dmg ${d.status}">
+        <a href="${d.photo}" target="_blank"><img src="${d.photo_detail || d.photo}" alt="" loading="lazy"><i>${d.id}</i></a>
+        <b>${esc(d.type_label)} · ${esc(d.part || d.zone_label)}</b>
+        <small>${esc(d.note || "")}</small>
+        <small>${d.status === "dismissed" ? "Descartado por el taller" : d.status === "review" ? "Por confirmar" : d.reviewed ? "Confirmado por el taller" : "Confirmado por la IA"}${d.probability != null ? ` · ${Math.round(d.probability * 100)}%` : ""} · ${d.time_s}s del vídeo</small>
+        <div class="row">${d.status !== "confirmed" ? `<button data-dmg="${full.id}:${d.id}:confirmed">✓ Daño</button>` : ""}${d.status !== "dismissed" ? `<button data-dmg="${full.id}:${d.id}:dismissed">✕ No es daño</button>` : ""}</div>
+      </div>`).join("")}</div>
+    ${(va.warnings || []).map((w) => `<p class="muted" style="margin:6px 0 0;font-size:.8rem">⚠︎ ${esc(w)}</p>`).join("")}
+    ${va.discarded && va.discarded.length ? `<details><summary class="muted">La IA descartó ${va.discarded.length} posibles daños (reflejos, suciedad, piezas…)</summary>
+      <div class="dmgs">${va.discarded.map((x) => `<div class="dmg dismissed"><a href="${x.photo}" target="_blank"><img src="${x.photo}" alt="" loading="lazy"></a><small><b>${esc(x.part || "")}</b> · ${esc(x.reason || "")}</small></div>`).join("")}</div></details>` : ""}
+    <button data-reanalyze="${full.id}" style="margin-top:8px">Volver a analizar el vídeo</button>
+  </div>`;
+}
+
 function renderInspections() {
   const box = $("tab");
   if (!box) return;
@@ -565,7 +613,7 @@ function renderInspections() {
     return `<div class="card insp ${st(s.report_status)}">
       <div class="insp-top">
         <div class="txt">
-          <div class="muted">${fdate(s.created_at)} · ${s.measured}/4 ruedas medidas${s.has_video ? " · con vídeo" : ""} ${s.status !== "completed" ? '<span class="tag">En curso</span>' : ""}</div>
+          <div class="muted">${fdate(s.created_at)} · ${s.measured}/4 ruedas medidas${s.has_video ? (s.video_status === "analyzing" ? " · analizando vídeo…" : s.damages ? ` · <b>${s.damages} daño${s.damages > 1 ? "s" : ""} en carrocería</b>` : s.video_status === "done" ? " · carrocería sin daños" : " · con vídeo") : ""} ${s.status !== "completed" ? '<span class="tag">En curso</span>' : ""}</div>
           <div class="hl">${esc(s.headline)}</div>
         </div>
         <span class="pill">${esc(statusLabel(s))}</span>
@@ -581,6 +629,7 @@ function renderInspections() {
           <div class="wheels">${Object.keys(POS).map((p) => wheelBox(p, full.tyres[p], rep && rep.tyres[p])).join("")}</div>
           ${full.sizes && Object.keys(full.sizes).length ? `<div class="photos">${Object.entries(full.sizes).map(([axle, e]) => `
             <a href="${e.photo}" target="_blank"><img src="${e.photo}" alt="Flanco"><span>Medida ${axle === "rear" ? "traseras" : full.sizes.rear ? "delanteras" : "(4 ruedas)"} · ${esc([e.sidewall && e.sidewall.brand, e.sidewall && e.sidewall.tyre_model].filter(Boolean).join(" "))} ${esc((e.sidewall && e.sidewall.raw) || e.error || (e.status === "analyzing" ? "leyendo…" : ""))}</span></a>`).join("")}</div>` : ""}
+          ${full.video ? damagesBlock(full) : ""}
           ${full.video ? `<video src="${full.video}" controls playsinline preload="metadata"></video>` : ""}
         </div>
         <div class="qr"><img src="/api/inspections/${s.id}/qr.svg" alt="QR del informe">El cliente escanea este código para abrir su informe</div>
@@ -595,6 +644,21 @@ function renderInspections() {
       [inspCache[id], reportCache[id]] = await Promise.all([api("/api/inspections/" + id), api(`/api/inspections/${id}/report`)]);
     }
     renderInspections();
+  }));
+  const refreshOne = async (id) => {
+    [inspCache[id], reportCache[id]] = await Promise.all([api("/api/inspections/" + id), api(`/api/inspections/${id}/report`)]);
+    renderInspections();
+  };
+  box.querySelectorAll("[data-dmg]").forEach((b) => (b.onclick = async () => {
+    const [id, n, status] = b.dataset.dmg.split(":");
+    try { await api(`/api/inspections/${id}/damages/${n}`, { method: "POST", body: JSON.stringify({ status }) }); toast(status === "dismissed" ? "Daño descartado" : "Daño confirmado"); }
+    catch (e) { toast("No se ha podido guardar: " + e.message); }
+    await refreshOne(id);
+  }));
+  box.querySelectorAll("[data-reanalyze]").forEach((b) => (b.onclick = async () => {
+    try { await api(`/api/inspections/${b.dataset.reanalyze}/video/analyze`, { method: "POST" }); toast("Analizando el vídeo…"); }
+    catch (e) { toast("No se ha podido lanzar: " + e.message); }
+    await refreshOne(b.dataset.reanalyze);
   }));
   box.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { confirming = b.dataset.del; renderInspections(); }));
   box.querySelectorAll("[data-no]").forEach((b) => (b.onclick = () => { confirming = null; renderInspections(); }));

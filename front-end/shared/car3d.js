@@ -9,6 +9,7 @@
  *   car.setScanning(true);          // haz de luz recorriendo el coche
  *   car.setSizeLabel("205/55 R16"); // etiqueta flotante
  *   car.setDamages([{ zone: "front_right", label: "Rayada" }]);
+ *   car.setDamages([{ viewer: { x: 0.5, y: 0.25, z: 0.96 }, number: 1, label: "Rayada", status: "review" }]);
  *   car.dispose();
  */
 import * as THREE from "three";
@@ -58,6 +59,10 @@ function injectCss() {
     box-shadow: 0 0 22px rgba(255,200,0,.45); }
   .car3d-pin { width: 14px; height: 14px; border-radius: 50%; background: #ff4d5e; border: 2px solid #fff;
     box-shadow: 0 0 0 4px rgba(255,77,94,.35), 0 0 16px #ff4d5e; animation: car3dPulse 1.6s infinite; }
+  .car3d-pin.num { width: 20px; height: 20px; background: #ffc800; border-color: #1d1f24;
+    box-shadow: 0 0 0 4px rgba(255,200,0,.35), 0 0 16px #ffc800; animation-name: car3dPulseY; }
+  .car3d-pin.num.review { background: #fff; border-style: dashed; }
+  .car3d-pin i { display: block; font: 800 11px/16px system-ui, sans-serif; font-style: normal; color: #1d1f24; text-align: center; }
   .car3d-pin span { position: absolute; left: 18px; top: -4px; font: 600 11px/1.2 system-ui, sans-serif; color: #fff;
     background: rgba(22,23,26,.85); padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
   .car3d-credit { position: absolute; right: 8px; bottom: 6px; left: 8px; text-align: right; font: 500 9px/1.25 system-ui, sans-serif;
@@ -67,6 +72,7 @@ function injectCss() {
   .car3d-hud i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ffc800;
     margin-right: 6px; box-shadow: 0 0 8px #ffc800; animation: car3dBlink 1s infinite; }
   @keyframes car3dPulse { 50% { box-shadow: 0 0 0 9px rgba(255,77,94,0), 0 0 22px #ff4d5e; } }
+  @keyframes car3dPulseY { 50% { box-shadow: 0 0 0 9px rgba(255,200,0,0), 0 0 22px #ffc800; } }
   @keyframes car3dBlink { 50% { opacity: .2; } }
   @media (prefers-reduced-motion: reduce) { .car3d-pin, .car3d-hud i { animation: none; } }`;
   document.head.appendChild(css);
@@ -622,10 +628,16 @@ export function createCarViewer(container, options = {}) {
     if (!state.car) return;
     const halfX = 0.62, halfZ = (state.zMax - state.zMin) / 2, h = state.height || 1;
     for (const dmg of state.damages) {
-      const v = dmg.zone ? ZONES[dmg.zone] : [dmg.x || 0, dmg.y || 0.5, dmg.z || 0];
+      // viewer: coordenadas del análisis de vídeo (N5); zone: zona con nombre; o x/y/z sueltos
+      const p = dmg.viewer;
+      const v = p ? [p.x || 0, p.y ?? 0.5, p.z || 0] : dmg.zone && ZONES[dmg.zone] ? ZONES[dmg.zone] : dmg.zone ? null : [dmg.x || 0, dmg.y || 0.5, dmg.z || 0];
       if (!v) continue;
-      const pin = makeTag("car3d-pin", dmg.label ? `<span>${String(dmg.label).replace(/</g, "&lt;")}</span>` : "");
-      pin.position.set(v[0] * halfX, v[1] * h, v[2] * halfZ);
+      const esc = (t) => String(t).replace(/</g, "&lt;");
+      const num = dmg.number != null ? `<i>${esc(dmg.number)}</i>` : "";
+      const pin = makeTag(`car3d-pin${dmg.number != null ? " num" : ""}${dmg.status === "review" ? " review" : ""}`,
+        num + (dmg.label ? `<span>${esc(dmg.label)}</span>` : ""));
+      const zc = (state.zMax + state.zMin) / 2;
+      pin.position.set(v[0] * halfX, v[1] * h, zc + v[2] * halfZ);
       scene.add(pin);
       state.damagePins.push(pin);
     }
@@ -783,4 +795,11 @@ export function wheelsFromReport(report) {
 export function sizeFromReport(report) {
   const sizes = [...new Set(Object.values((report && report.tyres) || {}).map((t) => t.size_full).filter(Boolean))];
   return sizes.length ? sizes.join(" · ") : null;
+}
+
+/** Daños del vídeo de 360° (N5) -> marcadores numerados del visor. Sin texto: el número enlaza con la lista. */
+export function damagesFromReport(report, withLabels = false) {
+  return ((report && report.damages) || [])
+    .filter((d) => d.status !== "dismissed" && (d.viewer || d.zone))
+    .map((d) => ({ viewer: d.viewer, zone: d.viewer ? undefined : d.zone, number: d.id, status: d.status, label: withLabels ? d.type_label : undefined }));
 }

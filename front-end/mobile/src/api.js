@@ -92,6 +92,14 @@ export const api = {
     return request(`/api/inspections/${id}/video`, { method: "POST", body: form });
   },
   complete: (id) => request(`/api/inspections/${id}/complete`, { method: "POST" }),
+  // N5: relanzar el análisis del vídeo y confirmar/descartar un daño (confirmed | dismissed | review)
+  reanalyzeVideo: (id) => request(`/api/inspections/${id}/video/analyze`, { method: "POST" }),
+  reviewDamage: (id, damageId, status) =>
+    request(`/api/inspections/${id}/damages/${damageId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    }),
   report: (id) => request(`/api/inspections/${id}/report`),
   qrUrl: (id) => `${getApiUrl()}/api/inspections/${id}/qr.svg`,
   vehicles: (q = "") => request(`/api/vehicles?q=${encodeURIComponent(q)}`),
