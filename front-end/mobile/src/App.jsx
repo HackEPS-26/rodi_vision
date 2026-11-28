@@ -1213,6 +1213,11 @@ function TreadResult({ tyre, onRetry }) {
           <span className={`pill ${st.cls}`}>{st.label}</span>
         </b>
         {tyre.tread_reference && <span>Referencia: {tyre.tread_reference}</span>}
+        {tyre.tread_scale_mm_per_px && tyre.sidewall?.width_mm && (
+          <span className="muted small">
+            Escala {String(tyre.tread_scale_mm_per_px).replace(".", ",")} mm/píxel (por el ancho de {tyre.sidewall.width_mm} mm)
+          </span>
+        )}
         {tyre.tread_twi_photo && (
           <a className="twi-photo" href={getApiUrl() + tyre.tread_twi_photo} target="_blank" rel="noreferrer">
             <img src={getApiUrl() + tyre.tread_twi_photo} alt="Medida con el testigo de desgaste" />

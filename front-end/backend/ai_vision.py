@@ -436,6 +436,12 @@ TREAD_SCHEMA = {
         "visible": {"type": "BOOLEAN"},
         "reference": {"type": "STRING", "description": "referencia usada: testigo, moneda 1€, regla, lidar o ninguna"},
         "notes": {"type": "STRING"},
+        "tread_edges": {
+            "type": "OBJECT",
+            "description": "bordes izquierdo y derecho de la banda que pisa, [x, y] 0-1000",
+            "properties": {"left": {"type": "ARRAY", "items": {"type": "NUMBER"}},
+                           "right": {"type": "ARRAY", "items": {"type": "NUMBER"}}},
+        },
         "twi": {
             "type": "ARRAY",
             "description": "testigos de desgaste vistos de perfil, con 3 puntos [x, y] (0-1000) cada uno",
@@ -541,10 +547,40 @@ def _lidar_hint(lidar: Optional[dict]) -> str:
             " (si la foto y el LiDAR no cuadran, explica por qué en notes).")
 
 
-def estimate_tread(image: Path, attempts: int = 2, lidar: Optional[dict] = None) -> dict:
+def tyre_dimensions(sw: Optional[dict]) -> Optional[dict]:
+    """Dimensiones reales a partir de la medida (205/55 R16): referencias de escala en la foto."""
+    if not sw or not sw.get("width_mm"):
+        return None
+    w = float(sw["width_mm"])
+    aspect = float(sw.get("aspect_pct") or 80)
+    heavy = bool(sw.get("commercial")) or sw.get("prefix") == "LT" or w >= 245
+    return {
+        "text": f"{int(w)}/{int(aspect)} R{sw.get('rim_in')}",
+        "section_width_mm": w,
+        "tread_width_mm": (round(w * 0.78), round(w * 0.85)),   # banda que pisa: ~78-85 % del ancho
+        "sidewall_height_mm": round(w * aspect / 100),
+        "rim_mm": round(float(sw.get("rim_in") or 0) * 25.4),
+        "new_depth_mm": (9, 12) if heavy else (7.5, 8.5),
+    }
+
+
+def _size_hint(dim: Optional[dict]) -> str:
+    if not dim:
+        return ""
+    t0, t1 = dim["tread_width_mm"]
+    n0, n1 = dim["new_depth_mm"]
+    return (f"\n\nMEDIDAS DE ESTE NEUMÁTICO ({dim['text']}), úsalas como escala: ancho de sección {dim['section_width_mm']:.0f} mm; "
+            f"la banda que pisa mide ~{t0}-{t1} mm de lado a lado; el flanco mide ~{dim['sidewall_height_mm']} mm de alto; "
+            f"llanta de {dim['rim_mm']} mm. De nuevo, este tipo de neumático tiene ~{n0}-{n1} mm de dibujo: "
+            "ninguna zona puede medir más que eso. Si se ve la banda entera de borde a borde, marca sus dos bordes en "
+            "\"tread_edges\" (left y right, [x, y] 0-1000) para calcular la escala en mm por píxel.")
+
+
+def estimate_tread(image: Path, attempts: int = 2, lidar: Optional[dict] = None, size: Optional[dict] = None) -> dict:
     """Varias lecturas en paralelo, promediadas. Si una falla, valen las demás."""
     ref_imgs, ref_text = _tread_references()
-    prompt = ref_text + TREAD_PROMPT + _lidar_hint(lidar)
+    dim = tyre_dimensions(size)
+    prompt = ref_text + TREAD_PROMPT + _size_hint(dim) + _lidar_hint(lidar)
     temps = [0.1 + 0.15 * i for i in range(max(1, attempts))]
 
     def one(t):
@@ -561,22 +597,37 @@ def estimate_tread(image: Path, attempts: int = 2, lidar: Optional[dict] = None)
     visible = [r for r in ok if r.get("visible")]
     if not visible:
         raise VisionError("No se ve la banda de rodadura. Repite la foto de frente al dibujo.")
-    clamp = lambda v: min(max(float(v), 0.0), 10.0)  # noqa: E731
+    top = dim["new_depth_mm"][1] + 0.5 if dim else 10.0  # nunca más que un neumático nuevo de ese tipo
+    clamp = lambda v: min(max(float(v), 0.0), top)  # noqa: E731
     mm = {z: round(sum(clamp(r[z]) for r in visible) / len(visible), 1) for z in ("inner", "center", "outer")}
 
     # Método del testigo: la IA solo marca puntos; la profundidad sale de la proporción con los 1,6 mm
     try:
-        size = ImageOps.exif_transpose(Image.open(image)).size
+        img_size = ImageOps.exif_transpose(Image.open(image)).size
     except Exception:
-        size = None
+        img_size = None
     twi_marks, by_zone = [], {}
     for r in visible:
-        for m in (r.get("twi") or []) if size else []:
-            dep = twi_depth(m, size)
+        for m in (r.get("twi") or []) if img_size else []:
+            dep = twi_depth(m, img_size)
             if dep is not None and m.get("zone") in ("inner", "center", "outer"):
                 twi_marks.append({**m, "depth_mm": dep})
                 by_zone.setdefault(m["zone"], []).append(dep)
-    twi_zones = {z: round(sum(v) / len(v), 1) for z, v in by_zone.items()}
+    twi_zones = {z: round(min(top, sum(v) / len(v)), 1) for z, v in by_zone.items()}
+    # Escala de la foto por el ancho real de la banda (si la IA ha marcado sus bordes)
+    scale = None
+    if dim and img_size:
+        W, H = img_size
+        for r in visible:
+            e = r.get("tread_edges") or {}
+            try:
+                (lx, ly), (rx, ry) = e["left"][:2], e["right"][:2]
+                px = (((rx - lx) * W / 1000) ** 2 + ((ry - ly) * H / 1000) ** 2) ** 0.5
+                if px > 50:
+                    scale = round(sum(dim["tread_width_mm"]) / 2 / px, 3)
+                    break
+            except (KeyError, TypeError, ValueError):
+                continue
     mm.update(twi_zones)  # donde hay testigo, manda el cálculo
     source = "testigo" if twi_zones else ("ia_estimate+lidar" if lidar else "ia_estimate")
     reference = visible[0].get("reference")
@@ -592,6 +643,8 @@ def estimate_tread(image: Path, attempts: int = 2, lidar: Optional[dict] = None)
         "used_lidar": bool(lidar),
         "twi": twi_marks,
         "twi_zones": list(twi_zones),
+        "dimensions": dim,
+        "scale_mm_per_px": scale,
         "source": source,
     }
 

@@ -495,8 +495,10 @@ def tread_job(inspection_id: str, position: str, photo_url: str) -> None:
     """Estima la profundidad del dibujo (N3) con IA fuera del cerrojo y actualiza el semáforo."""
     lidar = None
     try:
-        lidar = (load(inspection_id)["tyres"].get(position) or {}).get("lidar")
-        result, error = ai_vision.estimate_tread(photo_path(photo_url), lidar=lidar), None
+        tyre0 = load(inspection_id)["tyres"].get(position) or {}
+        lidar = tyre0.get("lidar")
+        # La medida del neumático (205/55 R16) da escala real y el máximo posible de profundidad
+        result, error = ai_vision.estimate_tread(photo_path(photo_url), lidar=lidar, size=tyre0.get("sidewall")), None
     except ai_vision.VisionError as e:
         result, error = None, str(e)
     except Exception as e:
@@ -525,6 +527,8 @@ def tread_job(inspection_id: str, position: str, photo_url: str) -> None:
                 if ai_vision.draw_twi(photo_path(photo_url), result["twi"], dest):
                     tyre["tread_twi_photo"] = f"/files/{inspection_id}/{dest.name}"
                 tyre["tread_twi"] = result["twi"]
+            if result.get("scale_mm_per_px"):
+                tyre["tread_scale_mm_per_px"] = result["scale_mm_per_px"]
             tyre["tread_source"] = result.get("source", "ia_estimate")
             if result.get("reference"):
                 tyre["tread_reference"] = result["reference"]
