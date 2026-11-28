@@ -45,6 +45,16 @@ app = FastAPI(title="Rodi Vision API")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
+@app.middleware("http")
+async def no_stale_pages(request, call_next):
+    """La web del taller, el informe y el visor 3D se revalidan siempre: si no, el navegador puede
+    seguir mostrando una versión antigua tras un cambio (si no han cambiado, responde 304 y no pesa)."""
+    response = await call_next(request)
+    if request.url.path.startswith(("/admin", "/report", "/shared")) and not request.url.path.endswith(".glb"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 def db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
