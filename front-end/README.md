@@ -66,6 +66,16 @@ Contrato formal: [`backend/schemas/tyre-reading.schema.json`](backend/schemas/ty
 
 **Requisitos**: N1 solo Python 3.9+. N2 usa Gemini (`GEMINI_API_KEY` en `backend/.env`) y Pillow; cada foto se lee 2-3 veces y la fecha DOT solo se confirma si dos lecturas coinciden. Las lecturas del modelo bueno se guardan en caché (`backend/data/score_cache/`).
 
+## N5 · Daños en el vídeo de 360°
+
+El motor es el de `../rodi-backend/rodi`, hecho por xji: fotogramas nítidos → daños por fotograma con IA → agrupar el mismo daño entre fotogramas → segunda opinión de cada candidato (descarta reflejos, suciedad, sensores...) → posición en el coche y cobertura de las 8 zonas. `backend/damage_video.py` lo integra en la inspección:
+
+- Al subir el vídeo desde la app se analiza en segundo plano (`insp.video_analysis.status`: `analyzing` → `done` / `error`).
+- Las llamadas a la IA pasan por `ai_vision.ask_json`, que usa la misma cadena de modelos de Gemini con reservas y respuesta estructurada. No hace falta el SDK `google-genai`. Las respuestas se guardan en `data/damage_cache`, así que repetir un análisis solo consulta los fotogramas que fallaron.
+- Los daños (`insp.damages`) salen numerados sobre el coche 3D y en la app, en la web del taller y en el informe del cliente («Carrocería a la entrada»). El taller confirma o descarta los que quedan «por confirmar».
+- Se comprueba que la matrícula leída en el vídeo coincida con la de la inspección.
+- Requiere `opencv-python-headless`. Ajustes: `RODI_VENTANA_S` (por defecto 2 s entre fotogramas) y `RODI_WORKERS` (por defecto 4 llamadas a la vez).
+
 ## Arrancar
 
 ### 1. Backend + admin
@@ -123,7 +133,9 @@ npx cap open android   # abre Android Studio → ▶
 | GET | `/api/inspections` | Lista todas |
 | GET | `/api/inspections/{id}` | Detalle |
 | POST | `/api/inspections/{id}/tyres/{posicion}` | Sube una rueda (multipart): `sidewall`, `tread`, `code`, `inner`, `center`, `outer` |
-| POST | `/api/inspections/{id}/video` | Sube el vídeo de 360° (`video`) |
+| POST | `/api/inspections/{id}/video` | Sube el vídeo de 360° (`video`) y lanza el análisis de daños (N5) en segundo plano |
+| POST | `/api/inspections/{id}/video/analyze` | Vuelve a analizar el vídeo |
+| POST | `/api/inspections/{id}/damages/{n}` | El taller confirma o descarta un daño `{"status": "confirmed" \| "dismissed" \| "review"}` |
 | POST | `/api/inspections/{id}/complete` | Marca la inspección como terminada |
 | GET | `/api/inspections/{id}/report` | Informe N4 en JSON |
 | GET | `/api/inspections/{id}/qr.svg` | QR que apunta al informe del cliente |

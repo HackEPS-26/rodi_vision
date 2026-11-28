@@ -7,6 +7,8 @@ Pipeline:
   4. agrupar             junta el mismo daño visto en varios fotogramas
   5. ficha               JSON final + recortes de cada daño
 """
+from __future__ import annotations
+
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor

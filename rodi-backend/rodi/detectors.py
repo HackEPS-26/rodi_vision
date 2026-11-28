@@ -8,6 +8,8 @@
 Las respuestas se guardan en caché en disco (por hash de imagen + versión del
 prompt), así iterar no repite llamadas.
 """
+from __future__ import annotations
+
 import base64
 import hashlib
 import json

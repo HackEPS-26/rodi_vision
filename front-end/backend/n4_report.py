@@ -177,6 +177,12 @@ def build_report(inspection: dict) -> dict:
         extra.append("Revisar las presiones de inflado.")
     if 0 < measured < 4:
         extra.append(f"Solo se ha{'' if measured == 1 else 'n'} medido la profundidad de {measured} de 4 ruedas.")
+    # N5: daños de carrocería vistos en el vídeo de 360° (los descartados por el mecánico no cuentan)
+    damages = [d for d in inspection.get("damages") or [] if d.get("status") != "dismissed"]
+    if damages:
+        review = sum(1 for d in damages if d.get("status") == "review")
+        extra.append(f"Carrocería: {len(damages)} daño{'s' if len(damages) != 1 else ''} a la entrada"
+                     + (f" ({review} por confirmar)" if review else "") + ".")
 
     return {
         "inspection_id": inspection["id"],

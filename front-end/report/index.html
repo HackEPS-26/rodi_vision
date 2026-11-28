@@ -10,13 +10,13 @@
 </script>
 <script type="module">
   // Coche 3D (shared/car3d.js). main() lo pinta cuando el informe ha cargado.
-  import { createCarViewer, sizeFromReport, wheelsFromReport } from "/shared/car3d.js";
+  import { createCarViewer, damagesFromReport, sizeFromReport, wheelsFromReport } from "/shared/car3d.js";
   window.renderCar3D = (el, r) => {
     const v = r.vehicle || {}, m = v.model3d && v.model3d.status === "ready" ? v.model3d : null;
     const car = createCarViewer(el, { body: v.body_type, modelUrl: m && m.url, credit: m && m.credit, hud: r.plate });
     car.setWheels(wheelsFromReport(r));
     car.setSizeLabel(sizeFromReport(r));
-    if (r.damages && r.damages.length) car.setDamages(r.damages);
+    car.setDamages(damagesFromReport(r));
     return car;
   };
   window.dispatchEvent(new Event("car3d-ready"));
@@ -58,6 +58,18 @@
   h2 { margin: 0 0 12px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
   h2 .n { font-size: .72rem; font-weight: 800; color: var(--yellow-ink); background: var(--yellow); border-radius: 6px; padding: 2px 7px; }
   .muted { color: var(--muted); }
+
+  /* ---------- Carrocería (N5) ---------- */
+  .cover { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-bottom: 14px; }
+  .cover span { height: 6px; border-radius: 3px; background: var(--line); }
+  .cover span.on { background: var(--ok); }
+  .dmgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+  .dmgc { color: inherit; text-decoration: none; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .dmgc .ph { position: relative; display: block; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--none-soft); margin-bottom: 4px; }
+  .dmgc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .dmgc i { position: absolute; left: 6px; top: 6px; width: 24px; height: 24px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--ink);
+    font: 900 12px/20px system-ui, sans-serif; font-style: normal; text-align: center; }
+  .dmgc small { color: var(--muted); font-size: .82rem; }
 
   /* ---------- 3D ---------- */
   .car3d-card { padding: 0; overflow: hidden; height: 320px; background: var(--charcoal); box-shadow: 0 14px 34px rgba(20, 20, 24, .28); }
@@ -287,8 +299,7 @@ async function main() {
       <div class="tyres">${POS.map((p) => tyreCard(T[p], (P.tread || {})[p])).join("")}</div>
     </section>
 
-    ${r.damages.length ? `<section class="card"><h2><span class="n">!</span> Daños en la carrocería</h2>
-      <ul class="finds">${r.damages.map((x) => `<li class="st-change">${esc(x.label || x.type || "Daño")}${x.zone ? ` · ${esc(x.zone)}` : ""}</li>`).join("")}</ul></section>` : ""}
+    ${bodywork(r)}
 
     ${P.sizes.length || Object.keys(P.tread || {}).length ? `<section class="card" id="fotos">
       <h2><span class="n">4</span> Fotos de la revisión</h2>
@@ -321,6 +332,24 @@ async function main() {
   const box = document.getElementById("car3d");
   const draw = () => window.renderCar3D(box, r);
   if (window.renderCar3D) draw(); else window.addEventListener("car3d-ready", draw, { once: true });
+}
+// N5: estado de la carrocería a la entrada (vídeo de 360°). Sirve de acta: los daños ya estaban.
+function bodywork(r) {
+  const va = r.video_analysis;
+  if (!va || va.status !== "done") return "";
+  const D = r.damages || [];
+  const ZS = { frontal: "Frontal", tres_cuartos_delantero_derecho: "Del. der.", lateral_derecho: "Lateral der.", tres_cuartos_trasero_derecho: "Tras. der.",
+    trasera: "Trasera", tres_cuartos_trasero_izquierdo: "Tras. izq.", lateral_izquierdo: "Lateral izq.", tres_cuartos_delantero_izquierdo: "Del. izq." };
+  return `<section class="card" id="carroceria">
+    <h2><span class="n">!</span> Carrocería a la entrada</h2>
+    <p class="muted" style="margin:0 0 12px;font-size:.9rem">Revisión con vídeo de 360° al recibir el coche${va.coverage_pct != null ? ` · ${va.coverage_pct}% del coche visto` : ""}. ${D.length ? "Estos daños ya estaban al entrar al taller:" : "No se han visto daños."}</p>
+    <div class="cover">${Object.keys(ZS).map((z) => `<span class="${va.zones_covered.includes(z) ? "on" : ""}" title="${ZS[z]}"></span>`).join("")}</div>
+    ${D.length ? `<div class="dmgs">${D.map((d) => `
+      <a class="dmgc" href="${esc(d.photo)}" target="_blank">
+        <span class="ph"><img src="${esc(d.photo_detail || d.photo)}" alt="" loading="lazy"><i>${d.id}</i></span>
+        <b>${esc(d.type_label)}</b><small>${esc(d.part || d.zone_label)}${d.status === "review" ? " · por confirmar" : ""}</small>
+      </a>`).join("")}</div>` : ""}
+  </section>`;
 }
 main();
 </script>

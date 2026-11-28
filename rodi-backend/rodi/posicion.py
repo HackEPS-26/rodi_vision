@@ -8,6 +8,8 @@ Sistema de coordenadas (coche visto desde arriba, como la diapositiva 9 del reto
 Con x, y el frontend pinta el punto en un diagrama 2D; con x, y, z, en un 3D.
 Es aproximado a propósito: sirve para ver "dónde" está el daño, no para medir.
 """
+from __future__ import annotations
+
 import unicodedata
 
 from .schemas import Posicion

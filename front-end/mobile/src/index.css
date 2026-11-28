@@ -238,3 +238,49 @@ h2 { margin: 6px 0 0; font-size: 1.05rem; color: var(--muted); text-transform: u
 
 .tyre-name { font-size: 1.05rem; color: var(--fg); }
 .tyre-name b { text-transform: uppercase; letter-spacing: .04em; }
+
+/* ---------- N5: daños de carrocería (vuelta 360°) ---------- */
+.card.damages { background: var(--panel); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.card.damages h2 { margin: 0; font-size: 1.15rem; }
+.card.damages h2 small { color: var(--muted); font-weight: 600; font-size: .9rem; }
+.dmg-busy { display: flex; gap: 14px; align-items: center; background: #fff6d1; border-radius: 14px; padding: 14px; }
+.dmg-busy b { display: block; }
+.dmg-busy small { color: var(--accent-ink); font-size: .88rem; }
+.dmg-error { display: flex; flex-direction: column; gap: 10px; }
+.dmg-summary { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px; border-left: 8px solid var(--change); background: #fdf0e4; }
+.dmg-summary.none { border-left-color: var(--ok); background: #e6f4ec; }
+.dmg-summary b { font-size: 1.1rem; }
+.dmg-summary small { color: var(--muted); }
+.coverage { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.coverage span { height: 8px; border-radius: 4px; background: var(--line); }
+.coverage span.on { background: var(--ok); }
+.coverage small { grid-column: 1 / -1; color: var(--muted); font-size: .85rem; }
+.plate-check { margin: 0; font-weight: 700; font-size: .95rem; }
+.plate-check.bad { color: var(--illegal); }
+.plate-check .plate { font-family: ui-monospace, Menlo, monospace; }
+.dmg-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.dmg { display: flex; gap: 12px; align-items: flex-start; padding: 10px; border-radius: 14px; background: var(--bg); }
+.dmg.st-review { outline: 2px dashed var(--plan); outline-offset: -2px; }
+.dmg-photo { position: relative; flex: none; width: 96px; height: 96px; padding: 0; border: 0; border-radius: 12px; overflow: hidden; cursor: zoom-in; background: #ddd; }
+.dmg-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dmg-photo i { position: absolute; left: 6px; top: 6px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #1d1f24;
+  font: 900 13px/24px system-ui, sans-serif; font-style: normal; text-align: center; border: 2px solid #1d1f24; }
+.dmg-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.dmg-info small { color: var(--muted); font-size: .88rem; }
+.dmg-info .tag { margin-left: 0; align-self: flex-start; background: #e6f4ec; color: var(--ok); }
+.dmg-info .tag.warn { background: #fff1c2; color: #6b4d00; }
+.dmg-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.btn.small { min-height: 44px; padding: 8px 12px; font-size: .9rem; border-radius: 10px; width: auto; flex: 1; }
+.btn.small.ok { background: var(--ok); color: #fff; border: 0; }
+.btn.small.ghost { background: transparent; border: 2px solid var(--line); color: var(--fg); }
+.link.small { font-size: .9rem; align-self: flex-start; color: var(--muted); }
+.muted.small { font-size: .85rem; margin: 0; }
+.dmg-dismissed { font-size: .9rem; color: var(--muted); }
+.dmg-dismissed p { margin: 6px 0 0; }
+.dmg-discarded { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.dmg-discarded li { display: flex; flex-direction: column; gap: 4px; }
+.dmg-discarded img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; cursor: zoom-in; opacity: .8; }
+.dmg-discarded small { color: var(--muted); font-size: .8rem; }
+.photo-full { background: #111; color: #fff; }
+.photo-full img { width: min(94vw, 900px); max-height: 72vh; object-fit: contain; }
+.photo-full small { color: #c8cad0; max-width: 600px; text-align: center; }
