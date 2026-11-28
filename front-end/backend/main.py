@@ -519,6 +519,12 @@ def tread_job(inspection_id: str, position: str, photo_url: str) -> None:
             return
         if result is not None:
             tyre["tread_mm"] = result["mm"]
+            tyre.pop("tread_twi_photo", None)
+            if result.get("twi"):  # foto con los puntos del testigo marcados, para comprobarlo
+                dest = photo_path(photo_url).with_name(f"{position}_tread_twi.jpg")
+                if ai_vision.draw_twi(photo_path(photo_url), result["twi"], dest):
+                    tyre["tread_twi_photo"] = f"/files/{inspection_id}/{dest.name}"
+                tyre["tread_twi"] = result["twi"]
             tyre["tread_source"] = result.get("source", "ia_estimate")
             if result.get("reference"):
                 tyre["tread_reference"] = result["reference"]

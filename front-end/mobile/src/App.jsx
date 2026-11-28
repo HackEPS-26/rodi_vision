@@ -1213,6 +1213,14 @@ function TreadResult({ tyre, onRetry }) {
           <span className={`pill ${st.cls}`}>{st.label}</span>
         </b>
         {tyre.tread_reference && <span>Referencia: {tyre.tread_reference}</span>}
+        {tyre.tread_twi_photo && (
+          <a className="twi-photo" href={getApiUrl() + tyre.tread_twi_photo} target="_blank" rel="noreferrer">
+            <img src={getApiUrl() + tyre.tread_twi_photo} alt="Medida con el testigo de desgaste" />
+            <small>
+              <i className="dot-y" /> taco · <i className="dot-g" /> testigo (1,6 mm) · <i className="dot-r" /> fondo del surco
+            </small>
+          </a>
+        )}
         {lid && <LidarProfile lidar={lid} />}
         <button type="button" className="link small" onClick={onRetry}>
           ↻ Volver a medir
@@ -1317,7 +1325,7 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
         </span>
       </div>
       <p className="muted">
-        Foto de la banda de rodadura, rueda a rueda dando la vuelta (mejor con una moneda de 1 € en el surco).
+        Foto de cerca y de lado de un surco principal justo donde está el testigo de desgaste (lo indica la marca ▲ o TWI en el hombro): el testigo mide 1,6 mm y sirve de regla.
         {hasLidar ? " Con «Medir con LiDAR» el iPhone mide además el relieve de los surcos." : ""}
       </p>
       {(reading || measuring) && <p className="info">⏳ {measuring ? "Midiendo la profundidad del dibujo…" : "Leyendo la medida en segundo plano…"}</p>}
@@ -1336,7 +1344,7 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
             <PhotoSlot
               id={`tread-${p.id}`}
               label={p.label}
-              hint="De frente al dibujo (con moneda de 1 € o buena luz)"
+              hint="De lado al surco, donde está el testigo (marca ▲/TWI en el hombro)"
               url={tyre?.tread_photo}
               busy={!!up.uploading[p.id] || tyre?.tread_status === "analyzing"}
               busyText={up.uploading[p.id] ? "Subiendo…" : "Midiendo con IA…"}

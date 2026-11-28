@@ -414,7 +414,18 @@ Reglas de medida (OBLIGATORIAS):
 
 "Interior" (inner) es el lado izquierdo de la foto y "exterior" (outer) el derecho, salvo que la foto indique lo contrario.
 Si la moneda está en un solo surco, úsala como escala para estimar también los otros dos surcos visibles.
-Si la foto no muestra la banda de rodadura, pon visible=false."""
+Si la foto no muestra la banda de rodadura, pon visible=false.
+
+MÉTODO PRINCIPAL · TESTIGO DE DESGASTE (regla de 1,6 mm que lleva el propio neumático):
+Si en la foto se ve DE PERFIL (de lado o en diagonal) un testigo de desgaste dentro de un surco principal,
+marca en "twi" tres puntos sobre la MISMA pared/vertical del surco, en coordenadas [x, y] de 0 a 1000 de la última imagen
+(0,0 = esquina superior izquierda):
+  - "top": la parte alta del taco de goma, justo encima del testigo
+  - "twi_top": la parte alta del testigo (el resalte dentro del surco)
+  - "bottom": el fondo del surco, al pie del testigo
+El servidor calcula la profundidad = 1,6 mm × distancia(bottom→top) / distancia(bottom→twi_top).
+Marca solo testigos que veas claramente de perfil; si la foto está hecha desde arriba y no se ve la altura, deja "twi" vacío.
+Indica la zona (inner/center/outer) del surco donde está cada testigo."""
 
 TREAD_SCHEMA = {
     "type": "OBJECT",
@@ -423,11 +434,69 @@ TREAD_SCHEMA = {
         "center": {"type": "NUMBER"},
         "outer": {"type": "NUMBER"},
         "visible": {"type": "BOOLEAN"},
-        "reference": {"type": "STRING", "description": "referencia usada: moneda 1€, regla, testigos, lidar o ninguna"},
+        "reference": {"type": "STRING", "description": "referencia usada: testigo, moneda 1€, regla, lidar o ninguna"},
         "notes": {"type": "STRING"},
+        "twi": {
+            "type": "ARRAY",
+            "description": "testigos de desgaste vistos de perfil, con 3 puntos [x, y] (0-1000) cada uno",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "zone": {"type": "STRING", "enum": ["inner", "center", "outer"]},
+                    "top": {"type": "ARRAY", "items": {"type": "NUMBER"}},
+                    "twi_top": {"type": "ARRAY", "items": {"type": "NUMBER"}},
+                    "bottom": {"type": "ARRAY", "items": {"type": "NUMBER"}},
+                },
+                "required": ["zone", "top", "twi_top", "bottom"],
+            },
+        },
     },
     "required": ["inner", "center", "outer", "visible"],
 }
+
+TWI_MM = 1.6  # altura del testigo de desgaste sobre el fondo del surco (Reglamento CEPE R30)
+
+
+def twi_depth(m: dict, size: tuple) -> Optional[float]:
+    """Profundidad por proporción con el testigo: 1,6 × |bottom→top| / |bottom→twi_top|.
+    Las coordenadas vienen en 0-1000 por eje: se pasan a píxeles para que la proporción sea real."""
+    try:
+        W, H = size
+        pt = lambda k: (float(m[k][0]) * W / 1000, float(m[k][1]) * H / 1000)  # noqa: E731
+        b, t, w = pt("bottom"), pt("top"), pt("twi_top")
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    dist = lambda p, q: ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2) ** 0.5  # noqa: E731
+    total, twi = dist(b, t), dist(b, w)
+    if twi < 3 or total < twi:  # testigo invisible o más alto que el taco: lectura no válida
+        return None
+    depth = TWI_MM * total / twi
+    return round(depth, 1) if depth <= 12 else None
+
+
+def draw_twi(image: Path, marks: list, dest: Path) -> Optional[Path]:
+    """Dibuja los 3 puntos de cada testigo y la profundidad calculada (para que el mecánico lo compruebe)."""
+    from PIL import ImageDraw
+    try:
+        im = ImageOps.exif_transpose(Image.open(image)).convert("RGB")
+    except Exception:
+        return None
+    W, H = im.size
+    d = ImageDraw.Draw(im)
+    r = max(6, W // 120)
+    for m in marks:
+        pts = {k: (float(m[k][0]) * W / 1000, float(m[k][1]) * H / 1000) for k in ("top", "twi_top", "bottom")}
+        d.line([pts["bottom"], pts["top"]], fill=(255, 200, 0), width=max(3, W // 300))
+        for k, col in (("top", (255, 200, 0)), ("twi_top", (46, 230, 160)), ("bottom", (255, 77, 94))):
+            x, y = pts[k]
+            d.ellipse([x - r, y - r, x + r, y + r], fill=col, outline=(0, 0, 0), width=2)
+        label = f"{m['depth_mm']:.1f} mm".replace(".", ",")
+        x, y = pts["top"]
+        d.rectangle([x + r * 2, y - r * 2, x + r * 2 + len(label) * r * 1.6, y + r * 2], fill=(29, 31, 36))
+        d.text((x + r * 2.6, y - r * 1.4), label, fill=(255, 200, 0))
+    im.thumbnail((1600, 1600))
+    im.save(dest, "JPEG", quality=88)
+    return dest
 
 
 def _tread_references(max_refs: int = 4) -> tuple:
@@ -494,14 +563,36 @@ def estimate_tread(image: Path, attempts: int = 2, lidar: Optional[dict] = None)
         raise VisionError("No se ve la banda de rodadura. Repite la foto de frente al dibujo.")
     clamp = lambda v: min(max(float(v), 0.0), 10.0)  # noqa: E731
     mm = {z: round(sum(clamp(r[z]) for r in visible) / len(visible), 1) for z in ("inner", "center", "outer")}
+
+    # Método del testigo: la IA solo marca puntos; la profundidad sale de la proporción con los 1,6 mm
+    try:
+        size = ImageOps.exif_transpose(Image.open(image)).size
+    except Exception:
+        size = None
+    twi_marks, by_zone = [], {}
+    for r in visible:
+        for m in (r.get("twi") or []) if size else []:
+            dep = twi_depth(m, size)
+            if dep is not None and m.get("zone") in ("inner", "center", "outer"):
+                twi_marks.append({**m, "depth_mm": dep})
+                by_zone.setdefault(m["zone"], []).append(dep)
+    twi_zones = {z: round(sum(v) / len(v), 1) for z, v in by_zone.items()}
+    mm.update(twi_zones)  # donde hay testigo, manda el cálculo
+    source = "testigo" if twi_zones else ("ia_estimate+lidar" if lidar else "ia_estimate")
+    reference = visible[0].get("reference")
+    if twi_zones:
+        reference = "testigo de desgaste (1,6 mm) en " + ", ".join(
+            {"inner": "interior", "center": "centro", "outer": "exterior"}[z] for z in twi_zones)
     return {
         "mm": mm,
-        "reference": visible[0].get("reference"),
+        "reference": reference,
         "notes": visible[0].get("notes"),
         "readings": len(visible),
         "used_few_shot": bool(ref_imgs),
         "used_lidar": bool(lidar),
-        "source": "ia_estimate+lidar" if lidar else "ia_estimate",
+        "twi": twi_marks,
+        "twi_zones": list(twi_zones),
+        "source": source,
     }
 
 
