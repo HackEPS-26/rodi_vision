@@ -678,9 +678,19 @@ def get_report(inspection_id: str, request: Request):
     v = dict(row) if row else {}
     report["vehicle"] = {
         "brand": v.get("brand"), "model": v.get("model"), "year": v.get("year"),
+        "fuel": v.get("fuel"), "engine": v.get("engine"), "env_label": v.get("env_label"), "color": v.get("color"),
         "body_type": body_type(v.get("brand"), v.get("model")), "color_hex": color_hex(v.get("color")),
         "model3d": model3d_public(v.get("model3d")),
     }
+    # Evidencias: fotos de la medida y de cada banda de rodadura
+    report["photos"] = {
+        "sizes": [{"axle": k, "url": e.get("photo"), "text": (e.get("sidewall") or {}).get("raw")}
+                  for k, e in (insp.get("sizes") or {}).items() if e.get("photo")],
+        "tread": {pos: t.get("tread_photo") for pos, t in insp["tyres"].items() if t.get("tread_photo")},
+        "video": insp.get("video"),
+    }
+    report["damages"] = insp.get("damages") or []
+    report["completed"] = insp.get("status") == "completed"
     return report
 
 

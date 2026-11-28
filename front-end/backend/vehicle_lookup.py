@@ -58,6 +58,14 @@ def _get(url: str, headers: Optional[dict] = None) -> bytes:
         raise RuntimeError(msg or f"HTTP {e.code}") from None  # clave, cuota, servidor caído: reintentable
 
 
+BRAND_NAMES = {"bmw": "BMW", "mg": "MG", "ds": "DS", "seat": "SEAT", "cupra": "CUPRA", "byd": "BYD", "kgm": "KGM",
+               "mercedes-benz": "Mercedes-Benz", "land rover": "Land Rover", "alfa romeo": "Alfa Romeo", "vw": "Volkswagen"}
+
+
+def brand_name(v):
+    return BRAND_NAMES.get((v or "").strip().lower(), v)
+
+
 def _clean(v):
     if isinstance(v, dict):  # RegCheck usa {"CurrentTextValue": "..."}
         v = v.get("CurrentTextValue") or v.get("CurrentValue")
@@ -83,7 +91,7 @@ def lookup_mycarplate(plate: str, key: str) -> Optional[dict]:
     ) if x)
     return {
         "provider": "MyCarPlate",
-        "brand": _clean(d.get("make")),
+        "brand": brand_name(_clean(d.get("make"))),
         "model": _clean(d.get("model")),
         "year": _year(d.get("year")),
         "fuel": _clean(d.get("fuelType")),
@@ -104,7 +112,7 @@ def lookup_regcheck(plate: str, username: str) -> Optional[dict]:
     d = json.loads(raw)
     return {
         "provider": "RegCheck",
-        "brand": _clean(d.get("MakeDescription") or d.get("CarMake")),
+        "brand": brand_name(_clean(d.get("MakeDescription") or d.get("CarMake"))),
         "model": _clean(d.get("ModelDescription") or d.get("CarModel")),
         "year": _year(d.get("RegistrationYear") or d.get("RegistrationDate")),
         "fuel": _clean(d.get("Fuel") or d.get("FuelType")),

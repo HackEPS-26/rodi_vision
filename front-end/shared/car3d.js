@@ -365,6 +365,8 @@ export function createCarViewer(container, options = {}) {
     wrap.add(car);
     let size = new THREE.Box3().setFromObject(wrap).getSize(new THREE.Vector3());
     if (custom && size.x > size.z * 1.15) car.rotation.y = Math.PI / 2; // modelos que miran hacia X
+    wrap.updateMatrixWorld(true);
+    const placedWheels = custom ? fixCentralWheels(wrap, car) : null;
     size = new THREE.Box3().setFromObject(wrap).getSize(new THREE.Vector3());
     wrap.scale.setScalar(2.6 / Math.max(size.z, size.x));
     const box2 = new THREE.Box3().setFromObject(wrap);
@@ -380,7 +382,7 @@ export function createCarViewer(container, options = {}) {
     const faces = countFaces(car);
     // Aristas solo en modelos sencillos: en los reales (densos) salen como manchas
     const edgeAngle = custom ? (faces > 20_000 ? null : 40) : 28;
-    const wheelGroups = custom ? findWheelMeshes(car) : kenneyWheels(car);
+    const wheelGroups = custom ? placedWheels || findWheelMeshes(car) : kenneyWheels(car);
     const wheelMeshes = new Set(Object.values(wheelGroups).flat().flatMap((o) => meshesOf(o)));
 
     // Carrocería holográfica (todo lo que no es rueda)
@@ -450,6 +452,71 @@ export function createCarViewer(container, options = {}) {
   // Modelos reales: buscar piezas cuyo nombre parezca una rueda y repartirlas por cuadrante
   const WHEEL_RE = /wheel|tire|tyre|rim\b|rims|rueda|llanta|neum|reifen|felge|roue|pneu|ruota/i;
   const NOT_WHEEL_RE = /steer|volante|lenkrad|spare|repuesto|arch|well|cover|logo|badge/i;
+  function pickWheelObjects(car) {
+    const picked = [];
+    car.traverse((o) => {
+      if (!o.name || !WHEEL_RE.test(o.name) || NOT_WHEEL_RE.test(o.name)) return;
+      let p = o.parent, nested = false;
+      while (p && p !== car) {
+        if (picked.includes(p)) nested = true;
+        p = p.parent;
+      }
+      if (!nested && meshesOf(o).length) picked.push(o);
+    });
+    return picked;
+  }
+
+  // Modelos sacados de videojuegos: la rueda está una sola vez en el centro del coche y el juego
+  // la copia a las 4 posiciones. Aquí hacemos lo mismo: 4 copias en los ejes delantero y trasero.
+  function fixCentralWheels(wrap, car) {
+    const picked = pickWheelObjects(car);
+    if (!picked.length) return null;
+    const wheelSet = new Set(picked.flatMap((o) => meshesOf(o)));
+    const bodyBox = new THREE.Box3();
+    car.traverse((o) => o.isMesh && !wheelSet.has(o) && bodyBox.expandByObject(o));
+    const wheelBox = new THREE.Box3();
+    picked.forEach((o) => wheelBox.expandByObject(o));
+    if (bodyBox.isEmpty() || wheelBox.isEmpty()) return null;
+    const bs = bodyBox.getSize(new THREE.Vector3()), bc = bodyBox.getCenter(new THREE.Vector3());
+    const ws = wheelBox.getSize(new THREE.Vector3()), wc = wheelBox.getCenter(new THREE.Vector3());
+    // ¿Todas las ruedas juntas en el centro? (en un coche normal ocupan casi todo el largo)
+    const central = ws.z < bs.z * 0.4 && Math.abs(wc.z - bc.z) < bs.z * 0.25 && Math.abs(wc.x - bc.x) < bs.x * 0.25;
+    if (!central) return null;
+
+    const radius = Math.max(ws.y, ws.z) / 2;
+    const width = Math.min(ws.x, bs.x * 0.35);
+    // Altura del eje: en estos modelos la rueda suele estar a ras de suelo, así que se calcula a partir
+    // de los bajos de la carrocería (en un turismo el eje queda ~0,6 radios por encima de los bajos)
+    const axleY = bodyBox.min.y + radius * 0.62;
+    const L = bs.z;
+    const spots = {
+      front_left: new THREE.Vector3(bc.x + bs.x / 2 - width / 2 - bs.x * 0.02, axleY, bodyBox.max.z - L * 0.19),
+      front_right: new THREE.Vector3(bc.x - bs.x / 2 + width / 2 + bs.x * 0.02, axleY, bodyBox.max.z - L * 0.19),
+      rear_left: new THREE.Vector3(bc.x + bs.x / 2 - width / 2 - bs.x * 0.02, axleY, bodyBox.min.z + L * 0.2),
+      rear_right: new THREE.Vector3(bc.x - bs.x / 2 + width / 2 + bs.x * 0.02, axleY, bodyBox.min.z + L * 0.2),
+    };
+
+    // Pivote en el centro de la rueda con todas sus piezas colgando (mantienen su posición en el mundo)
+    const pivot = new THREE.Group();
+    wrap.add(pivot);
+    pivot.position.copy(wrap.worldToLocal(wc.clone()));
+    wrap.updateMatrixWorld(true);
+    picked.forEach((o) => pivot.attach(o));
+
+    const out = {};
+    for (const [pos, spot] of Object.entries(spots)) {
+      const w = pos === "front_left" ? pivot : pivot.clone(true);
+      if (w !== pivot) wrap.add(w);
+      w.position.copy(wrap.worldToLocal(spot.clone()));
+      // Si la rueda original mira hacia la izquierda, girar las del lado derecho (y al revés)
+      const originallyLeft = wc.x >= bc.x;
+      w.rotation.y = pos.endsWith("left") === originallyLeft ? 0 : Math.PI;
+      out[pos] = [w];
+    }
+    wrap.updateMatrixWorld(true);
+    return out;
+  }
+
   function findWheelMeshes(car) {
     const picked = [];
     car.traverse((o) => {
