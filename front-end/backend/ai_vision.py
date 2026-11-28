@@ -12,6 +12,7 @@ import base64
 import io
 import json
 import os
+import random
 import time
 import urllib.error
 import urllib.request
@@ -66,10 +67,10 @@ _cooldown_until: dict = {}  # modelo -> momento hasta el que no se usa (saturado
 DEADLINE = 60  # segundos máximos por consulta, sumando todos los modelos probados
 
 
-def _post(url: str, body: dict) -> dict:
+def _post(url: str, body: dict, timeout: float = TIMEOUT) -> dict:
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
             return json.loads(res.read())
     except urllib.error.HTTPError as e:
         try:
@@ -88,10 +89,10 @@ def _post(url: str, body: dict) -> dict:
         raise VisionError(f"Gemini: {msg}") from None
     except urllib.error.URLError as e:
         if isinstance(e.reason, (TimeoutError, OSError)):
-            raise _Retryable(f"Gemini no responde ({e.reason})") from None
+            raise _Retryable(f"Gemini no responde ({e.reason})", cooldown=20) from None
         raise VisionError(f"Sin conexión con Gemini: {e.reason}") from None
     except (TimeoutError, OSError) as e:  # el modelo tarda demasiado: probar con el siguiente
-        raise _Retryable(f"Gemini no responde a tiempo ({e})") from None
+        raise _Retryable(f"Gemini no responde a tiempo ({e})", cooldown=20) from None
 
 
 def _models(accurate: bool = False) -> list:
@@ -102,37 +103,49 @@ def _models(accurate: bool = False) -> list:
     return first + [m for m in chain if m != last_ok]
 
 
-def _generate(body: dict, accurate: bool = False) -> dict:
+def _generate(body: dict, accurate: bool = False, patience: float = 0) -> dict:
     """Prueba los modelos en orden, una sola vuelta y como mucho DEADLINE segundos.
 
     Los modelos saturados o sin cuota se saltan durante un tiempo, así una lectura nunca se queda
     esperando minutos (antes podía tardar 14 min con todos los modelos saturados).
+
+    patience > 0 (trabajos en segundo plano, como el vídeo): si todos los modelos están en pausa
+    por la cuota POR MINUTO, se espera a que el primero vuelva (hasta `patience` segundos en total)
+    en vez de fallar. La cuota diaria (pausas de horas) no se espera.
     """
     global _working_model, _working_accurate
     key = os.environ["GEMINI_API_KEY"]
-    start, last, tried = time.time(), None, []
-    for model in _models(accurate):
-        if _cooldown_until.get(model, 0) > time.time():
+    give_up_at = time.time() + patience
+    while True:
+        start, last, tried = time.time(), None, []
+        for model in _models(accurate):
+            if _cooldown_until.get(model, 0) > time.time():
+                continue
+            if time.time() - start > (DEADLINE * 3 if patience else DEADLINE):
+                break
+            tried.append(model)
+            try:
+                # En segundo plano (vídeo, varias imágenes por consulta) se da más margen a cada modelo
+                data = _post(f"{API}/models/{model}:generateContent?key={key}", body, timeout=70 if patience else TIMEOUT)
+                if accurate:
+                    _working_accurate = model
+                else:
+                    _working_model = model
+                return data
+            except _Retryable as e:
+                last = e
+                _cooldown_until[model] = time.time() + e.cooldown
+        next_ready = min((_cooldown_until.get(m, 0) for m in _models(accurate)), default=0)
+        if patience and next_ready <= give_up_at:
+            time.sleep(max(1.0, next_ready - time.time()) + random.uniform(0, 2))  # con jitter entre hilos
             continue
-        if time.time() - start > DEADLINE:
-            break
-        tried.append(model)
-        try:
-            data = _post(f"{API}/models/{model}:generateContent?key={key}", body)
-            if accurate:
-                _working_accurate = model
-            else:
-                _working_model = model
-            return data
-        except _Retryable as e:
-            last = e
-            _cooldown_until[model] = time.time() + e.cooldown
-    if not tried:
-        raise VisionError("La IA de Google está saturada o sin cuota en este momento. Reintenta en un minuto.")
-    raise VisionError(f"La IA no ha respondido ({last}). Reintenta en un minuto.")
+        if not tried:
+            raise VisionError("La IA de Google está saturada o sin cuota en este momento. Reintenta en un minuto.")
+        raise VisionError(f"La IA no ha respondido ({last}). Reintenta en un minuto.")
 
 
-def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False) -> dict:
+def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False,
+             patience: float = 0) -> dict:
     """Pregunta a la IA con 0..n imágenes (bytes JPEG/PNG o rutas) y respuesta JSON con esquema.
 
     Orden: Gemini -> si falla, Claude Code en el ordenador (suscripción) -> si es una lectura que
@@ -146,7 +159,7 @@ def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, 
         except claude_cli.ClaudeError as e:
             raise VisionError(str(e)) from None
     try:
-        result = _ask_gemini(prompt, images, schema, temperature, accurate)
+        result = _ask_gemini(prompt, images, schema, temperature, accurate, patience)
         last_provider = "gemini"
         return result
     except VisionError as gemini_error:
@@ -158,13 +171,14 @@ def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, 
             except claude_cli.ClaudeError:
                 pass
         if accurate:  # último recurso: un modelo lite (lee peor el DOT, pero algo devuelve)
-            result = _ask_gemini(prompt, images, schema, temperature, accurate=False)
+            result = _ask_gemini(prompt, images, schema, temperature, accurate=False, patience=patience)
             last_provider = "gemini-lite"
             return result
         raise gemini_error
 
 
-def _ask_gemini(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False) -> dict:
+def _ask_gemini(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False,
+                patience: float = 0) -> dict:
     if not configured():
         raise VisionError("Falta GEMINI_API_KEY en backend/.env")
     parts = []
@@ -183,7 +197,7 @@ def _ask_gemini(prompt: str, images: list, schema: dict, temperature: float = 0.
             "responseSchema": schema,
         },
     }
-    data = _generate(body, accurate=accurate)
+    data = _generate(body, accurate=accurate, patience=patience)
     try:
         text = data["candidates"][0]["content"]["parts"][0]["text"]
         return json.loads(text)

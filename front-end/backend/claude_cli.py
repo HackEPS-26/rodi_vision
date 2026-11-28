@@ -62,8 +62,12 @@ def _to_json_schema(s):
         for k, v in s.items():
             if k == "type" and isinstance(v, str):
                 out[k] = v.lower()
+            elif k == "nullable":
+                continue
             else:
                 out[k] = _to_json_schema(v)
+        if s.get("nullable") and isinstance(out.get("type"), str):
+            out["type"] = [out["type"], "null"]
         return out
     if isinstance(s, list):
         return [_to_json_schema(x) for x in s]
@@ -71,6 +75,9 @@ def _to_json_schema(s):
 
 
 def _save_image(img, dest: Path):
+    if isinstance(img, (bytes, bytearray)) and dest.suffix == ".jpg":
+        dest.write_bytes(img)  # ya viene preparada (vídeo): sin recomprimir
+        return
     if isinstance(img, (str, Path)):
         im = ImageOps.exif_transpose(Image.open(img)).convert("RGB")
     else:
@@ -79,16 +86,40 @@ def _save_image(img, dest: Path):
     im.save(dest, "JPEG", quality=88)
 
 
-def ask_json(prompt: str, images: list, schema: dict) -> dict:
-    """Misma interfaz que ai_vision.ask_json, pero resuelto por Claude Code en local."""
-    if not available():
+_login_cache = {"t": 0.0, "ok": False}
+
+
+def logged_in(max_age: float = 300) -> bool:
+    """¿Claude Code instalado y con sesión? (se consulta como mucho cada 5 min). No depende de CLAUDE_FALLBACK."""
+    import time
+    if time.time() - _login_cache["t"] < (max_age if _login_cache["ok"] else 15):  # sin sesión: volver a mirar pronto
+        return _login_cache["ok"]
+    ok = False
+    if Path(_bin()).exists():
+        try:
+            r = subprocess.run([_bin(), "auth", "status"], capture_output=True, text=True, timeout=20)
+            ok = bool(json.loads(r.stdout).get("loggedIn"))
+        except Exception:
+            ok = False
+    _login_cache.update(t=time.time(), ok=ok)
+    return ok
+
+
+def ask_json(prompt: str, images: list, schema: dict, names: list = None, timeout: float = TIMEOUT,
+             model: str = None, force: bool = False) -> dict:
+    """Misma interfaz que ai_vision.ask_json, pero resuelto por Claude Code en local.
+
+    names: nombre de cada imagen en la carpeta (por defecto image_1.jpg...). force: usarlo aunque
+    CLAUDE_FALLBACK=0 (p. ej. el análisis de vídeo, que elige Claude a propósito)."""
+    if not (force and Path(_bin()).exists()) and not available():
         raise ClaudeError("Claude Code no está instalado")
     with _slots, tempfile.TemporaryDirectory(prefix="rodi-claude-") as tmp:
-        names = []
+        names_out = []
         for n, img in enumerate(images, 1):
-            name = f"image_{n}.jpg"
+            name = names[n - 1] if names else f"image_{n}.jpg"
             _save_image(img, Path(tmp) / name)
-            names.append(name)
+            names_out.append(name)
+        names = names_out
         full = prompt
         if names:
             full += ("\n\nLas imágenes están en la carpeta actual: " + ", ".join(names) +
@@ -99,12 +130,12 @@ def ask_json(prompt: str, images: list, schema: dict) -> dict:
             "--output-format", "json",
             "--json-schema", json.dumps(_to_json_schema(schema)),
             "--allowedTools", "Read",
-            "--model", os.environ.get("CLAUDE_FALLBACK_MODEL", "sonnet"),
+            "--model", model or os.environ.get("CLAUDE_FALLBACK_MODEL", "sonnet"),
             "--no-session-persistence",
             "--strict-mcp-config",
         ]
         try:
-            r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, timeout=TIMEOUT)
+            r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             raise ClaudeError("Claude no ha respondido a tiempo") from None
         try:

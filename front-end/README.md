@@ -74,7 +74,33 @@ El motor es el de `../rodi-backend/rodi`, hecho por xji: fotogramas nítidos →
 - Las llamadas a la IA pasan por `ai_vision.ask_json`, que usa la misma cadena de modelos de Gemini con reservas y respuesta estructurada. No hace falta el SDK `google-genai`. Las respuestas se guardan en `data/damage_cache`, así que repetir un análisis solo consulta los fotogramas que fallaron.
 - Los daños (`insp.damages`) salen numerados sobre el coche 3D y en la app, en la web del taller y en el informe del cliente («Carrocería a la entrada»). El taller confirma o descarta los que quedan «por confirmar».
 - Se comprueba que la matrícula leída en el vídeo coincida con la de la inspección.
-- Requiere `opencv-python-headless`. Ajustes: `RODI_VENTANA_S` (por defecto 2 s entre fotogramas) y `RODI_WORKERS` (por defecto 4 llamadas a la vez).
+- Requiere `opencv-python-headless`. Ajustes: `RODI_VENTANA_S` (por defecto 1 s entre fotogramas) y `RODI_WORKERS` (por defecto 3 llamadas a la vez).
+
+### Cómo analiza el vídeo (v11)
+1. **Barrido** a 1 fotograma por segundo (el más nítido de cada segundo). Cada consulta lleva el fotograma completo más sus mitades superior e inferior **ampliadas**: en vídeos de móvil a 464×832, un picotazo ocupa muy pocos píxeles. La IA dice en qué imagen ve cada daño y su caja se pasa a coordenadas del fotograma.
+2. **Lado del coche calculado con geometría**, no preguntado (los modelos confunden su izquierda con la de la imagen):
+   - en las vistas laterales y de tres cuartos, el morro apuntando a la izquierda de la imagen significa que se ve el lado izquierdo del coche;
+   - en la vista frontal, la derecha de la imagen es el lado izquierdo del coche, y en la trasera, al revés;
+   - además se suaviza a lo largo de la vuelta: un fotograma suelto con el lado contrario al de sus vecinos se corrige.
+3. **Fotos clave:** el fotograma más nítido de cada una de las 8 vistas. Se analizan otra vez con el modelo preciso (cuando hay cuota) y salen en el informe, como en la ficha de Rodi.
+4. **Estado general:** las 8 fotos clave juntas, para el desgaste que se ve comparando (techo quemado por el sol, faros opacos, tapacubos que falta…).
+5. **Agrupar** el mismo daño entre fotogramas y **segunda opinión** de cada candidato. Solo se descarta lo que claramente no es un daño (reflejo, sensor, matrícula…); lo dudoso queda «Pendiente de verificar».
+
+Tipos de daño: rayada, golpe, picotazos, llanta rascada, deterioro, falta una pieza y otro.
+
+### Banco de pruebas con los vídeos de Rodi
+```bash
+cd backend
+python3 eval_n5.py                  # analiza los 5 vídeos de data/rodi_videos/videos-360 y compara con sus fichas
+python3 eval_n5.py --solo-evaluar   # vuelve a puntuar el último análisis
+```
+Un daño de la ficha de Rodi cuenta como encontrado si detectamos la misma pieza en el mismo lado, o algo en el mismo lado y en el mismo tramo del vídeo cuando una de las dos piezas no está identificada. Los vídeos son datos de Rodi: van en `backend/data/` (fuera de git) y no se publican.
+
+| Versión | Daños de Rodi encontrados | Claros (alta / media-alta) | Matrículas |
+|---|---|---|---|
+| Base (motor original, 1 fotograma cada 2 s) | — (falla por la cuota por minuto) | — | — |
+| v9: nuevos tipos de daño, contexto temporal y estado general | 7 / 29 | 3 / 11 | 5 / 5 |
+| v10: recortes ampliados y verificador menos estricto | 9 / 29 | 5 / 11 | 5 / 5 |
 
 ## Arrancar
 

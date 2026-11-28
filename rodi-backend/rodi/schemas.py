@@ -11,7 +11,9 @@ ZONAS = [
     "tres_cuartos_trasero_derecho", "tres_cuartos_trasero_izquierdo",
     "desconocida",
 ]
-TIPOS = ["rayada", "golpe", "llanta_rascada", "otro"]
+# picotazos, deterioro y falta_pieza: añadidos tras revisar las fichas de entrada de Rodi
+# (pintura quemada por el sol, faros opacos, tapacubos o tapa del depósito que faltan…)
+TIPOS = ["rayada", "golpe", "picotazos", "llanta_rascada", "deterioro", "falta_pieza", "otro"]
 
 Zona = Literal[tuple(ZONAS)]  # type: ignore[valid-type]
 Tipo = Literal[tuple(TIPOS)]  # type: ignore[valid-type]
@@ -23,6 +25,7 @@ class DanoFrame(BaseModel):
     pieza: str = ""                          # p. ej. "puerta trasera derecha"
     descripcion: str = ""                    # qué se ve, p. ej. "manchas negras de pintura saltada"
     caja: Optional[list[float]] = None       # [x1, y1, x2, y2] normalizada 0-1
+    imagen: int = 1                          # en qué imagen de la consulta está la caja (1 = fotograma completo)
     confianza: float = Field(ge=0, le=1)
 
     @field_validator("caja", mode="before")
@@ -55,6 +58,9 @@ class DanoFrame(BaseModel):
 
 class FrameAnalisis(BaseModel):
     vista: Zona = "desconocida"
+    # Hacia dónde apunta el morro EN LA IMAGEN: izquierda | derecha | camara | fondo.
+    # Con esto se calcula el lado del coche (los LLM confunden su izquierda con la de la imagen).
+    morro: Optional[str] = None
     color: Optional[str] = None               # color de la pintura, referencia para los daños
     matricula: Optional[str] = None           # leída en este fotograma, si se ve
     danos: list[DanoFrame] = []
@@ -101,6 +107,7 @@ class Dano(BaseModel):
     estado: Literal["confirmado", "revisar"] = "confirmado"
     probabilidad: Optional[float] = None      # según el verificador (None si no se verificó)
     nota: str = ""                            # qué ve el verificador en la zona
+    origen: Literal["fotograma", "estado_general"] = "fotograma"  # estado_general: visto con las fotos clave juntas
 
 
 class FichaEntrada(BaseModel):
@@ -116,3 +123,5 @@ class FichaEntrada(BaseModel):
     zonas_sin_cobertura: list[Zona]
     danos: list[Dano]
     diagrama: Optional[str] = None            # SVG del coche con los daños numerados
+    # El fotograma más nítido de cada vista del coche (zona -> ruta de la foto), como en la ficha de Rodi
+    fotos_clave: dict[str, str] = {}

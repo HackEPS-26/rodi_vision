@@ -154,6 +154,9 @@
   .dmgbox .cover { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin-bottom: 10px; }
   .dmgbox .cover span { font-size: .64rem; text-align: center; padding: 3px 0; border-radius: 4px; background: var(--none-soft); color: var(--muted); white-space: nowrap; overflow: hidden; }
   .dmgbox .cover span.on { background: var(--ok-soft); color: var(--ok); font-weight: 700; }
+  .kfs { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 10px; }
+  .kfs a { flex: none; width: 96px; text-decoration: none; color: var(--muted); font-size: .7rem; }
+  .kfs img { width: 96px; height: 128px; object-fit: cover; border-radius: 6px; display: block; background: var(--none-soft); }
   .dmgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 6px; }
   .dmg { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   .dmg a { position: relative; display: block; }
@@ -579,7 +582,7 @@ const ZS = { frontal: "Frontal", tres_cuartos_delantero_derecho: "Del. der.", la
 function damagesBlock(full) {
   const va = full.video_analysis;
   if (!va) return "";
-  if (va.status === "analyzing") return `<div class="dmgbox busy">Analizando el vídeo con IA… (fotogramas nítidos → daños → segunda opinión)</div>`;
+  if (va.status === "analyzing") return `<div class="dmgbox busy">${va.provider === "terminal" ? "Claude está revisando el vídeo en la terminal del Mac…" : "Analizando el vídeo con IA… (fotogramas nítidos → daños → segunda opinión)"}</div>`;
   if (va.status !== "done") return `<div class="dmgbox err">${esc(va.error || "No se ha podido analizar el vídeo")} ${va.status === "error" ? `<button data-reanalyze="${full.id}">Volver a analizar</button>` : ""}</div>`;
   const D = full.damages || [];
   const live = D.filter((d) => d.status !== "dismissed");
@@ -587,11 +590,12 @@ function damagesBlock(full) {
     <h4>Carrocería · ${live.length ? `${live.length} daño${live.length > 1 ? "s" : ""}` : "sin daños visibles"}
       <span class="muted">${va.frames_analyzed} fotogramas · ${Math.round(va.duration_s)} s · cobertura ${va.coverage_pct}%${va.plate_read ? ` · matrícula leída <b class="${va.plate_match === false ? "bad" : ""}">${esc(va.plate_read)}</b>` : ""}</span></h4>
     <div class="cover">${Object.keys(ZS).map((z) => `<span class="${va.zones_covered.includes(z) ? "on" : ""}" title="${ZS[z]}">${ZS[z]}</span>`).join("")}</div>
+    ${(va.key_frames || []).length ? `<div class="kfs">${va.key_frames.map((k) => `<a href="${k.photo}" target="_blank"><img src="${k.photo}" alt="" loading="lazy"><span>${esc(k.zone_label)}${k.damages.length ? ` · <b>nº ${k.damages.join(", ")}</b>` : ""}</span></a>`).join("")}</div>` : ""}
     <div class="dmgs">${D.map((d) => `<div class="dmg ${d.status}">
         <a href="${d.photo}" target="_blank"><img src="${d.photo_detail || d.photo}" alt="" loading="lazy"><i>${d.id}</i></a>
         <b>${esc(d.type_label)} · ${esc(d.part || d.zone_label)}</b>
         <small>${esc(d.note || "")}</small>
-        <small>${d.status === "dismissed" ? "Descartado por el taller" : d.status === "review" ? "Por confirmar" : d.reviewed ? "Confirmado por el taller" : "Confirmado por la IA"}${d.probability != null ? ` · ${Math.round(d.probability * 100)}%` : ""} · ${d.time_s}s del vídeo</small>
+        <small>${d.status === "dismissed" ? "Descartado por el taller" : d.status === "review" ? "Pendiente de verificar" : d.reviewed ? "Confirmado por el taller" : "Confirmado"}${d.origin === "estado_general" ? " · estado general" : ""}${d.probability != null ? ` · ${Math.round(d.probability * 100)}%` : ""} · ${d.time_s}s del vídeo</small>
         <div class="row">${d.status !== "confirmed" ? `<button data-dmg="${full.id}:${d.id}:confirmed">✓ Daño</button>` : ""}${d.status !== "dismissed" ? `<button data-dmg="${full.id}:${d.id}:dismissed">✕ No es daño</button>` : ""}</div>
       </div>`).join("")}</div>
     ${(va.warnings || []).map((w) => `<p class="muted" style="margin:6px 0 0;font-size:.8rem">⚠︎ ${esc(w)}</p>`).join("")}

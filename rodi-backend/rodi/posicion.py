@@ -19,8 +19,9 @@ from .schemas import Posicion
 #   tipo "extremo": está delante/detrás (y = centro, o hacia la esquina si se sabe el lado)
 #   tipo "centro":  en el eje del coche (techo, parabrisas…)
 _PIEZAS = [
-    (("llanta delanter", "rueda delanter", "neumatico delanter"), 0.78, 0.15, "lateral"),
-    (("llanta traser", "rueda traser", "neumatico traser"), 0.22, 0.15, "lateral"),
+    (("tapa del deposito", "tapa de combustible", "boca de combustible", "tapon de combustible"), 0.22, 0.55, "lateral"),
+    (("llanta delanter", "rueda delanter", "neumatico delanter", "tapacubos delanter"), 0.78, 0.15, "lateral"),
+    (("llanta traser", "rueda traser", "neumatico traser", "tapacubos traser"), 0.22, 0.15, "lateral"),
     (("aleta delanter", "guardabarros delanter"), 0.82, 0.45, "lateral"),
     (("aleta traser", "guardabarros traser"), 0.18, 0.45, "lateral"),
     (("puerta delanter",), 0.60, 0.45, "lateral"),
@@ -39,7 +40,7 @@ _PIEZAS = [
     (("estribo", "talonera", "umbral", "faldon", "bajos"), 0.50, 0.10, "lateral"),
     (("pilar",), 0.50, 0.75, "lateral"),
     (("puerta",), 0.50, 0.45, "lateral"),
-    (("llanta", "rueda", "neumatico"), None, 0.15, "lateral"),
+    (("llanta", "rueda", "neumatico", "tapacubos"), None, 0.15, "lateral"),
     (("aleta", "guardabarros"), None, 0.45, "lateral"),
     (("paragolpes", "parachoques"), None, 0.25, "extremo"),
 ]

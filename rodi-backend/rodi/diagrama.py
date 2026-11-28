@@ -11,10 +11,14 @@ from .schemas import FichaEntrada
 COLORES = {  # por tipo de daño
     "golpe": "#E53935",
     "rayada": "#FB8C00",
+    "picotazos": "#F9A825",
     "llanta_rascada": "#8E24AA",
+    "deterioro": "#6D4C41",
+    "falta_pieza": "#1E88E5",
     "otro": "#546E7A",
 }
-NOMBRES = {"golpe": "Golpe", "rayada": "Rayada", "llanta_rascada": "Llanta rascada", "otro": "Otro"}
+NOMBRES = {"golpe": "Golpe", "rayada": "Rayada", "picotazos": "Picotazos", "llanta_rascada": "Llanta rascada",
+           "deterioro": "Deterioro", "falta_pieza": "Falta pieza", "otro": "Otro"}
 
 ANCHO = 540
 # caja de la carrocería dentro del SVG

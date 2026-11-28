@@ -765,7 +765,8 @@ def status():
     """Qué servicios externos están configurados."""
     import claude_cli
     return {"vision": ai_vision.configured() or claude_cli.available(), "plate_lookup": available_provider(),
-            "claude_fallback": claude_cli.status()}
+            "claude_fallback": claude_cli.status(),
+            "video_ai": damage_video.make_detector().provider if damage_video.available() else None}
 
 
 def video_job(inspection_id: str, video_url: str) -> None:
@@ -799,7 +800,8 @@ def start_video_analysis(insp: dict, background: BackgroundTasks) -> None:
     if not damage_video.available():
         insp["video_analysis"] = {"status": "unavailable", "error": damage_video.IMPORT_ERROR or "IA no configurada"}
         return
-    insp["video_analysis"] = {"status": "analyzing", "started_at": datetime.now().isoformat(timespec="seconds")}
+    insp["video_analysis"] = {"status": "analyzing", "started_at": datetime.now().isoformat(timespec="seconds"),
+                              "provider": damage_video.make_detector().provider}
     background.add_task(video_job, insp["id"], insp["video"])
 
 

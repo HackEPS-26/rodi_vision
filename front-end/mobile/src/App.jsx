@@ -791,8 +791,12 @@ function DamagesPanel({ insp, onChange }) {
         <div className="dmg-busy">
           <span className="spinner" />
           <div>
-            <b>Buscando daños en el vídeo…</b>
-            <small>La IA revisa cada fotograma y confirma cada daño con una segunda opinión. Puedes seguir trabajando: el resultado aparece aquí solo.</small>
+            <b>{va?.provider === "terminal" ? "Claude está revisando el vídeo en el Mac…" : "Buscando daños en el vídeo…"}</b>
+            <small>
+              {va?.provider === "terminal"
+                ? "Revisa cada fotograma completo y ampliado, como un perito. Tarda unos minutos: puedes seguir trabajando, el resultado aparece aquí solo."
+                : "La IA revisa cada fotograma y confirma cada daño con una segunda opinión. Puedes seguir trabajando: el resultado aparece aquí solo."}
+            </small>
           </div>
         </div>
       )}
@@ -813,7 +817,7 @@ function DamagesPanel({ insp, onChange }) {
           <div className={`dmg-summary ${visible.length ? "has" : "none"}`}>
             <b>{visible.length ? `${visible.length} daño${visible.length > 1 ? "s" : ""} a la entrada` : "Sin daños visibles"}</b>
             <small>
-              {toReview ? `${toReview} por confirmar · ` : ""}
+              {toReview ? `${toReview} pendiente${toReview > 1 ? "s" : ""} de verificar · ` : ""}
               {va.frames_analyzed} fotogramas · {Math.round(va.duration_s)} s
             </small>
           </div>
@@ -827,6 +831,20 @@ function DamagesPanel({ insp, onChange }) {
               {va.zones_missing.length ? ` · sin ver: ${va.zones_missing.map((z) => ZONE_SHORT[z]).join(", ")}` : ""}
             </small>
           </div>
+
+          {va.key_frames?.length > 0 && (
+            <div className="kf-strip" aria-label="Fotos de la vuelta">
+              {va.key_frames.map((k) => (
+                <button key={k.zone} onClick={() => setZoom({ photo: k.photo, type_label: k.zone_label, part: k.damages.length ? `daños nº ${k.damages.join(", ")}` : "sin daños" })}>
+                  <img src={getApiUrl() + k.photo} alt="" loading="lazy" />
+                  <small>
+                    {k.zone_label}
+                    {k.damages.length > 0 && <b> · {k.damages.length}</b>}
+                  </small>
+                </button>
+              ))}
+            </div>
+          )}
 
           {va.plate_read && (
             <p className={`plate-check ${va.plate_match === false ? "bad" : "good"}`}>
@@ -848,7 +866,7 @@ function DamagesPanel({ insp, onChange }) {
                   </b>
                   <small>{d.note}</small>
                   <span className={`tag ${d.status === "review" ? "warn" : ""}`}>
-                    {d.status === "review" ? "Por confirmar" : d.reviewed ? "Confirmado por el taller" : "Confirmado por la IA"}
+                    {d.status === "review" ? "Pendiente de verificar" : d.reviewed ? "Confirmado por el taller" : "Confirmado"}
                     {d.probability != null && ` · ${Math.round(d.probability * 100)}%`}
                   </span>
                   <div className="dmg-actions">

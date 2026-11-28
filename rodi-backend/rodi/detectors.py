@@ -24,8 +24,14 @@ from .schemas import DanoFrame, FrameAnalisis, Verificacion, ZONAS, TIPOS
 # v6: explica CÓMO se ve cada daño · v7: cajas en formato nativo de Gemini (box_2d)
 # v8: lista detallada de lo que NO es un daño (excrementos, resina, hojas, reflejos,
 #     líneas de carácter…) y cómo distinguirlo: un color distinto NO es por sí solo un daño.
+# v9: tipos picotazos / deterioro / falta_pieza (fichas de Rodi), segunda imagen de contexto
+#     (el mismo coche ~0,5 s después: un daño sigue en la chapa, un reflejo o una gota se mueve)
+#     y condiciones difíciles: coche mojado, luz de parking de color, vídeo de baja resolución.
 # OJO: la caché va por versión; cambiar este texto sin subir la versión reutiliza la caché.
-PROMPT_VERSION = "v8"
+# v10: recortes ampliados del mismo fotograma (mitad superior e inferior) para los daños
+#      pequeños; cada daño dice en qué imagen está su caja. El contexto temporal pasa a opcional.
+# v11: campo "morro" (lado calculado con geometría) y análisis detallado de las fotos clave.
+PROMPT_VERSION = "v11"
 
 # Criterios compartidos por el detector y el verificador.
 NO_ES_DANO = """Lo que NO es un daño (es el error más frecuente; no lo reportes):
@@ -60,11 +66,20 @@ Cómo distinguir un daño real de una mancha:
 - Si no puedes señalar qué está roto o deformado, no es un daño."""
 
 PROMPT_VERSION_VERIF_BASE = PROMPT_VERSION  # el verificador cambia si cambian los criterios
-PROMPT = f"""Eres un perito de taller que revisa la entrada de un vehículo.
-En esta imagen, indica desde qué vista se ve el coche, su color, lee su
-matrícula si se ve y enumera los daños REALES visibles en carrocería o llantas,
-también los pequeños. Igual de importante: no confundas con daños la suciedad,
-los reflejos ni las formas normales del coche.
+PROMPT = f"""Eres un perito de taller que revisa la entrada de un vehículo a partir
+de un vídeo grabado dando la vuelta al coche.
+
+Imagen 1: el fotograma completo que tienes que analizar.
+Imágenes 2 y 3 (si están): recortes AMPLIADOS del mismo fotograma (primero la parte
+superior, después la inferior), para que veas bien los daños pequeños. Busca los
+daños sobre todo en los recortes; no son otro coche ni otro momento.
+Imagen extra de contexto (si se indica): el mismo coche un instante después. Un daño
+real sigue en el mismo sitio de la carrocería; un reflejo o una gota se desplaza.
+
+Indica desde qué vista se ve el coche, su color, lee su matrícula si se ve y
+enumera los daños REALES visibles, también los pequeños y el desgaste. Igual de
+importante: no confundas con daños la suciedad, los reflejos ni las formas
+normales del coche.
 
 Matrícula:
 - Solo la del coche principal, tal cual aparece, sin espacios ni guiones.
@@ -75,25 +90,50 @@ Matrícula:
   · antigua (antes de 1971): 1-2 letras de provincia + hasta 6 números, p. ej. M123456
 - Si no se ve o no se lee con claridad, "matricula": null. No la inventes.
 
+Vista ("vista"): desde dónde se ve el coche (frontal, trasera, lateral o tres cuartos).
+"morro": hacia dónde apunta el morro (la parte delantera) del coche EN LA IMAGEN:
+"izquierda" o "derecha" (del encuadre), "camara" si lo ves de frente o "fondo" si lo
+ves por detrás. Fíjate en los faros (delante) y los pilotos (detrás).
+
 Cómo se ve cada daño (usa el color de la pintura del coche como referencia):
 - "rayada": arañazos o roces que rompen la pintura, con bordes nítidos y a
   menudo con dirección. En coches claros asoma algo más oscuro (imprimación,
-  plástico); en coches oscuros, algo más claro. Los desconchones (pintura
-  saltada con borde nítido, p. ej. por piedras) también son "rayada".
+  plástico); en coches oscuros, algo más claro. Rozaduras en esquinas de paragolpes.
 - "golpe": bollo, abolladura o pieza deformada. Un bollo también refleja la luz,
   pero su reflejo está DEFORMADO: las líneas reflejadas se doblan, ondulan o
-  cortan de forma irregular. Un paragolpes desencajado, hundido o con un hueco
-  IRREGULAR respecto a la aleta también es "golpe".
+  cortan de forma irregular. Un paragolpes hundido, con un pliegue, agrietado,
+  desencajado o con un hueco IRREGULAR respecto a la aleta también es "golpe".
+- "picotazos": varios puntos pequeños de pintura saltada (impactos de piedra), sobre
+  todo en capó, frontal y paragolpes y junto a los pasos de rueda. Se reportan como
+  UN daño por zona, con la caja abarcando los puntos.
 - "llanta_rascada": arañazos o zonas peladas en el borde o los radios de la llanta.
-- "otro": faro o piloto roto, plástico roto o agrietado, pieza que falta.
+- "deterioro": desgaste por el tiempo o el sol: pintura quemada o sin barniz (color
+  apagado, blanquecino o beige en techo, capó o pilares), faros amarillentos u
+  opacos, carcasas de retrovisor o plásticos descoloridos, óxido.
+- "falta_pieza": falta algo que debería estar: tapacubos (se ve la llanta de acero
+  con tuercas), tapa de la boca de combustible, embellecedores, molduras.
+- "otro": faro o piloto roto, luna rota, plástico roto.
 - Donde suelen estar: esquinas y parte baja de los paragolpes, junto a los pasos
   de rueda, bordes de las llantas y puertas (golpes de aparcamiento).
 - Cada daño por separado: si en la misma pieza hay una rayada y un golpe, son dos.
+- "pieza": nombre de la pieza en español con su posición y lado, p. ej.
+  "paragolpes trasero, esquina derecha", "puerta delantera izquierda", "capó", "techo".
 
 {NO_ES_DANO}
 
-- "box_2d": caja ajustada al daño en formato [ymin, xmin, ymax, xmax], con
-  enteros de 0 a 1000 (0,0 = esquina superior izquierda de la imagen).
+Condiciones difíciles:
+- Coche mojado o recién lavado: las gotas son puntos brillantes o redondos ENCIMA de
+  la pintura; no son picotazos.
+- Luz de parking o de túnel de lavado (roja, naranja, verde): tiñe la pintura; no es
+  pintura dañada ni deteriorada.
+- Vídeo de baja resolución: si algo PARECE un daño pero no lo distingues bien,
+  repórtalo con confianza baja (0,3-0,5) en vez de callarlo; luego se verifica.
+
+- "imagen": número de la imagen donde mejor se ve el daño (1, 2 o 3); si se ve en
+  varias, la del recorte ampliado. Un mismo daño se reporta UNA sola vez.
+- "box_2d": caja ajustada al daño EN ESA IMAGEN, en formato [ymin, xmin, ymax, xmax],
+  con enteros de 0 a 1000 (0,0 = esquina superior izquierda de esa imagen).
+- La vista es la del fotograma completo (imagen 1).
 - "confianza": lo seguro que estás de que es un daño (no la omitas por dudar).
 - "descripcion": qué se ve, en pocas palabras (p. ej. "manchas negras de pintura saltada").
 
@@ -102,8 +142,31 @@ Valores permitidos:
 - tipo: {", ".join(TIPOS)}
 
 Devuelve SOLO JSON, sin texto extra:
-{{"vista": "...", "color": "blanco", "matricula": "1234BCD" | null, "danos": [{{"tipo": "...", "pieza": "...", "descripcion": "...", "box_2d": [ymin,xmin,ymax,xmax], "confianza": 0.0}}]}}
+{{"vista": "...", "morro": "izquierda", "color": "blanco", "matricula": "1234BCD" | null, "danos": [{{"tipo": "...", "pieza": "...", "descripcion": "...", "imagen": 1, "box_2d": [ymin,xmin,ymax,xmax], "confianza": 0.0}}]}}
 Si no hay daños: "danos": []."""
+
+# Pasada de estado general: las fotos clave de todas las vistas juntas. Hay desgaste que
+# solo se ve claro comparando (techo de otro color que el resto, los dos faros opacos…).
+PROMPT_GENERAL_VERSION = "g1"
+PROMPT_GENERAL = f"""Eres un perito de taller. Te paso {{n}} fotos del mismo coche ({{color}}),
+una por cada vista, en este orden: {{vistas}}.
+
+Compara las fotos entre sí y busca SOLO el deterioro general y las piezas que faltan,
+que se ven mejor mirando el coche entero:
+- "deterioro": pintura quemada por el sol o sin barniz (una pieza de color más apagado,
+  blanquecino o beige que el resto, sobre todo techo, capó y pilares), faros
+  amarillentos u opacos, carcasas de retrovisor o plásticos descoloridos, óxido.
+- "falta_pieza": tapacubos que falta (llanta de acero con tuercas a la vista cuando las
+  otras ruedas lo llevan), tapa de la boca de combustible, embellecedores, molduras.
+No reportes rayadas, golpes ni picotazos (se revisan aparte), ni reflejos, sombras,
+suciedad, ni el tinte de una luz de parking de color.
+
+Para cada problema: "foto" (número de la foto donde mejor se ve, desde 1), "tipo",
+"pieza" (con posición y lado del coche, p. ej. "techo", "faros delanteros (los dos)"),
+"descripcion", "box_2d" en esa foto ([ymin, xmin, ymax, xmax], 0-1000) y "confianza".
+
+Devuelve SOLO JSON: {{{{"problemas": [{{{{"foto": 1, "tipo": "deterioro", "pieza": "...", "descripcion": "...", "box_2d": [0,0,0,0], "confianza": 0.0}}}}]}}}}
+Si no hay: "problemas": []."""
 
 # Categorías que el verificador puede usar para DESCARTAR un candidato.
 # "reflejo" solo vale para superficies lisas: un bollo (reflejo deformado) es "dano".
@@ -145,7 +208,7 @@ Devuelve SOLO JSON:
 class MockDetector:
     """Devuelve resultados falsos y deterministas. Útil sin clave de API."""
 
-    def analizar(self, imagen_jpeg: bytes) -> FrameAnalisis:
+    def analizar(self, imagen_jpeg: bytes, contexto: bytes | None = None) -> FrameAnalisis:
         h = int(hashlib.sha1(imagen_jpeg).hexdigest(), 16)
         vista = ZONAS[h % 8]
         danos = []
@@ -213,16 +276,23 @@ class GeminiDetector:
         clave = hashlib.sha1(imagen_jpeg + PROMPT_VERSION.encode() + modelo.encode()).hexdigest()
         return self.cache / f"{clave}.json"
 
-    def analizar(self, imagen_jpeg: bytes) -> FrameAnalisis:
+    def analizar(self, imagen_jpeg: bytes, contexto: bytes | None = None,
+                 recortes: list | None = None) -> FrameAnalisis:
         from google.genai import types
 
         for m in self.modelos:  # reutiliza caché de cualquier modelo de la lista
-            if self._cache(imagen_jpeg, m).exists():
+            if not recortes and self._cache(imagen_jpeg, m).exists():
                 return FrameAnalisis.model_validate_json(self._cache(imagen_jpeg, m).read_text())
 
-        texto, modelo = self._llamar([types.Part.from_bytes(data=imagen_jpeg, mime_type="image/jpeg"), PROMPT])
+        partes = [types.Part.from_bytes(data=imagen_jpeg, mime_type="image/jpeg")]
+        for r in recortes or []:
+            partes.append(types.Part.from_bytes(data=r, mime_type="image/jpeg"))
+        if contexto:
+            partes.append(types.Part.from_bytes(data=contexto, mime_type="image/jpeg"))
+        texto, modelo = self._llamar(partes + [PROMPT])
         resultado = _parsear(texto)
-        self._cache(imagen_jpeg, modelo).write_text(resultado.model_dump_json())
+        if not recortes:
+            self._cache(imagen_jpeg, modelo).write_text(resultado.model_dump_json())
         return resultado
 
     def verificar(self, marcada_jpeg: bytes, detalle_jpeg: bytes, tipo: str, pieza: str,
@@ -335,6 +405,10 @@ def _parsear(texto: str) -> FrameAnalisis:
             continue
         if d.get("tipo") not in TIPOS:
             d["tipo"] = "otro"
+        try:
+            d["imagen"] = max(1, int(d.get("imagen") or 1))
+        except (TypeError, ValueError):
+            d["imagen"] = 1
         # Formato nativo de Gemini: box_2d = [ymin, xmin, ymax, xmax] en 0-1000.
         # Se pasa a nuestra "caja" [x1, y1, x2, y2] en 0-1.
         b = d.pop("box_2d", None)
@@ -352,7 +426,8 @@ def _parsear(texto: str) -> FrameAnalisis:
     matricula = re.sub(r"[^A-Za-z0-9]", "", matricula).upper() if isinstance(matricula, str) else ""
     color = datos.get("color")
     color = color.strip().lower()[:30] if isinstance(color, str) and color.strip() else None
-    return FrameAnalisis(vista=vista, color=color, matricula=matricula or None, danos=danos)
+    morro = datos.get("morro") if datos.get("morro") in ("izquierda", "derecha", "camara", "fondo") else None
+    return FrameAnalisis(vista=vista, morro=morro, color=color, matricula=matricula or None, danos=danos)
 
 
 def crear_detector(nombre: str | None = None):

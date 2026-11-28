@@ -284,3 +284,9 @@ h2 { margin: 6px 0 0; font-size: 1.05rem; color: var(--muted); text-transform: u
 .photo-full { background: #111; color: #fff; }
 .photo-full img { width: min(94vw, 900px); max-height: 72vh; object-fit: contain; }
 .photo-full small { color: #c8cad0; max-width: 600px; text-align: center; }
+
+.kf-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
+.kf-strip button { flex: none; width: 92px; border: 0; padding: 0; background: none; text-align: left; scroll-snap-align: start; cursor: zoom-in; }
+.kf-strip img { width: 92px; height: 122px; object-fit: cover; border-radius: 10px; display: block; background: #ddd; }
+.kf-strip small { display: block; font-size: .74rem; color: var(--muted); margin-top: 2px; }
+.kf-strip b { color: var(--change); }

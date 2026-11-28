@@ -17,14 +17,20 @@ import sys
 import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
 import ai_vision
+import claude_cli
 
 # Menos fotogramas y menos llamadas a la vez que en su servidor: la cuota gratuita de Gemini es corta.
-os.environ.setdefault("RODI_WORKERS", "4")
-os.environ.setdefault("RODI_VENTANA_S", "2.0")
+# 1 fotograma por segundo: en las fichas de Rodi cada daño se ve 1-3 s del vídeo.
+os.environ.setdefault("RODI_WORKERS", "3")
+os.environ.setdefault("RODI_UMBRAL_DESCARTE", "0.25")
+os.environ.setdefault("RODI_VENTANA_S", "1.0")
+PATIENCE = float(os.environ.get("RODI_PATIENCE_S", "240"))  # esperar a la cuota por minuto de Gemini
+CONFIDENCE_MIN = float(os.environ.get("RODI_CONFIANZA_MIN", "0.35"))  # lo dudoso pasa al verificador
 
 RODI_DIR = Path(__file__).resolve().parents[2] / "rodi-backend"
 if str(RODI_DIR) not in sys.path:
@@ -41,7 +47,8 @@ except Exception as e:  # p. ej. falta opencv: el resto del servidor sigue funci
 
 CACHE = Path(__file__).parent / "data" / "damage_cache"
 
-TYPE_LABELS = {"rayada": "Rayada", "golpe": "Golpe", "llanta_rascada": "Llanta rascada", "otro": "Otro daño"}
+TYPE_LABELS = {"rayada": "Rayada", "golpe": "Golpe", "picotazos": "Picotazos", "llanta_rascada": "Llanta rascada",
+               "deterioro": "Deterioro", "falta_pieza": "Falta una pieza", "otro": "Otro daño"}
 ZONE_LABELS = {
     "frontal": "Frontal", "trasera": "Trasera",
     "lateral_izquierdo": "Lateral izquierdo", "lateral_derecho": "Lateral derecho",
@@ -52,7 +59,7 @@ ZONE_LABELS = {
 
 
 def available() -> bool:
-    return engine is not None and ai_vision.configured()
+    return engine is not None and (ai_vision.configured() or claude_cli.logged_in())
 
 
 def _frame_schema():
@@ -60,6 +67,7 @@ def _frame_schema():
         "type": "OBJECT",
         "properties": {
             "vista": {"type": "STRING", "enum": ZONAS},
+            "morro": {"type": "STRING", "enum": ["izquierda", "derecha", "camara", "fondo"]},
             "color": {"type": "STRING", "nullable": True},
             "matricula": {"type": "STRING", "nullable": True},
             "danos": {
@@ -70,14 +78,15 @@ def _frame_schema():
                         "tipo": {"type": "STRING", "enum": TIPOS},
                         "pieza": {"type": "STRING"},
                         "descripcion": {"type": "STRING"},
+                        "imagen": {"type": "INTEGER"},
                         "box_2d": {"type": "ARRAY", "items": {"type": "INTEGER"}},
                         "confianza": {"type": "NUMBER"},
                     },
-                    "required": ["tipo", "pieza", "box_2d", "confianza"],
+                    "required": ["tipo", "pieza", "imagen", "box_2d", "confianza"],
                 },
             },
         },
-        "required": ["vista", "danos"],
+        "required": ["vista", "morro", "danos"],
     }
 
 
@@ -93,9 +102,7 @@ def _verif_schema():
     }
 
 
-class RodiVisionDetector:
-    """Interfaz de los detectores de xji (analizar / verificar) sobre ai_vision."""
-
+class _Counted:
     def __init__(self):
         CACHE.mkdir(parents=True, exist_ok=True)
         self.calls = self.failed = self.cached = 0
@@ -105,20 +112,80 @@ class RodiVisionDetector:
         with self._lock:
             setattr(self, field, getattr(self, field) + 1)
 
-    def analizar(self, imagen_jpeg: bytes) -> "FrameAnalisis":
-        f = CACHE / f"{hashlib.sha1(imagen_jpeg + rdet.PROMPT_VERSION.encode()).hexdigest()}.json"
+
+class RodiVisionDetector(_Counted):
+    """Interfaz de los detectores de xji (analizar / verificar) sobre ai_vision (Gemini)."""
+    provider = "gemini"
+
+    def analizar(self, imagen_jpeg: bytes, contexto: Optional[bytes] = None,
+                 recortes: Optional[list] = None) -> "FrameAnalisis":
+        extra = b"".join(recortes or []) + (contexto or b"")
+        key = hashlib.sha1(imagen_jpeg + extra + rdet.PROMPT_VERSION.encode()).hexdigest()
+        f = CACHE / f"{key}.json"
         if f.exists():
             self._count("cached")
             return FrameAnalisis.model_validate_json(f.read_text())
         self._count("calls")
         try:
-            data = ai_vision.ask_json(rdet.PROMPT, [imagen_jpeg], _frame_schema(), temperature=0)
+            data = ai_vision.ask_json(rdet.PROMPT, [imagen_jpeg] + list(recortes or []) + ([contexto] if contexto else []),
+                                      _frame_schema(),
+                                      temperature=0, patience=PATIENCE)
         except ai_vision.VisionError:
             self._count("failed")  # un fotograma sin respuesta no tumba el análisis
             return FrameAnalisis()
         result = rdet._parsear(json.dumps(data))
         f.write_text(result.model_dump_json())
         return result
+
+    def analizar_detalle(self, imagen_jpeg: bytes, recortes: Optional[list] = None) -> "FrameAnalisis":
+        """Foto clave de una vista: el mismo análisis, con el modelo preciso si hay cuota (si no, el lite)."""
+        key = hashlib.sha1(b"detalle" + imagen_jpeg + b"".join(recortes or []) + rdet.PROMPT_VERSION.encode()).hexdigest()
+        f = CACHE / f"detalle_{key}.json"
+        if f.exists():
+            self._count("cached")
+            return FrameAnalisis.model_validate_json(f.read_text())
+        self._count("calls")
+        try:
+            data = ai_vision.ask_json(rdet.PROMPT, [imagen_jpeg] + list(recortes or []), _frame_schema(),
+                                      temperature=0, accurate=True, patience=PATIENCE)
+        except ai_vision.VisionError:
+            self._count("failed")
+            return None
+        result = rdet._parsear(json.dumps(data))
+        if ai_vision.last_provider == "gemini":  # solo se guarda la respuesta del modelo preciso
+            f.write_text(result.model_dump_json())
+        return result
+
+    def estado_general(self, vistas: list, color: str = "") -> list:
+        """Fotos clave de todas las vistas juntas -> [(índice de la foto, DanoFrame)] de deterioro / piezas que faltan."""
+        prompt = rdet.PROMPT_GENERAL.format(n=len(vistas), color=color or "color desconocido",
+                                            vistas=", ".join(ZONE_LABELS.get(z, z).lower() for z, _ in vistas))
+        imgs = [j for _, j in vistas]
+        key = hashlib.sha1(b"".join(imgs) + prompt.encode() + rdet.PROMPT_GENERAL_VERSION.encode()).hexdigest()
+        f = CACHE / f"general_{key}.json"
+        if f.exists():
+            self._count("cached")
+            data = json.loads(f.read_text())
+        else:
+            self._count("calls")
+            schema = {"type": "OBJECT", "properties": {"problemas": {"type": "ARRAY", "items": {
+                "type": "OBJECT", "properties": {
+                    "foto": {"type": "INTEGER"}, "tipo": {"type": "STRING", "enum": ["deterioro", "falta_pieza"]},
+                    "pieza": {"type": "STRING"}, "descripcion": {"type": "STRING"},
+                    "box_2d": {"type": "ARRAY", "items": {"type": "INTEGER"}}, "confianza": {"type": "NUMBER"}},
+                "required": ["foto", "tipo", "pieza", "descripcion", "confianza"]}}}, "required": ["problemas"]}
+            try:
+                data = ai_vision.ask_json(prompt, imgs, schema, temperature=0, accurate=True, patience=PATIENCE)
+            except ai_vision.VisionError:
+                self._count("failed")
+                return []
+            f.write_text(json.dumps(data))
+        out = []
+        for p in data.get("problemas") or []:
+            d = rdet._parsear(json.dumps({"vista": "desconocida", "danos": [p]})).danos
+            if d:
+                out.append((int(p.get("foto", 0)) - 1, d[0]))
+        return out
 
     def verificar(self, marcada_jpeg: bytes, detalle_jpeg: bytes, tipo: str, pieza: str,
                   descripcion: str = "", color: str = "") -> "Verificacion":
@@ -134,13 +201,156 @@ class RodiVisionDetector:
         self._count("calls")
         try:
             # La segunda opinión prefiere los modelos precisos (son pocas llamadas)
-            data = ai_vision.ask_json(prompt, [marcada_jpeg, detalle_jpeg], _verif_schema(), temperature=0, accurate=True)
+            data = ai_vision.ask_json(prompt, [marcada_jpeg, detalle_jpeg], _verif_schema(), temperature=0, accurate=True,
+                                      patience=PATIENCE)
         except ai_vision.VisionError:
             self._count("failed")
             return Verificacion(probabilidad=0.5, motivo="el verificador no ha respondido")
         result = rdet._parsear_verificacion(json.dumps(data))
         f.write_text(result.model_dump_json())
         return result
+
+
+# ---------------------------------------------------------------- Claude Code (terminal del Mac)
+
+VIDEO_AI = os.environ.get("RODI_VIDEO_IA", "auto")  # auto (Claude si tiene sesión, si no Gemini) | claude | gemini
+CLAUDE_MODEL = os.environ.get("CLAUDE_VIDEO_MODEL", "sonnet")
+CLAUDE_BATCH = int(os.environ.get("CLAUDE_VIDEO_LOTE", "8"))  # fotogramas por consulta
+
+
+def _batch_prompt(items: list) -> str:
+    """Las instrucciones son las mismas del detector (tipos de daño, lo que NO es un daño...),
+    adaptadas a varios fotogramas por consulta."""
+    criterios = rdet.PROMPT[rdet.PROMPT.index("Matrícula:"):rdet.PROMPT.index("- \"imagen\":")]
+    lista = "\n".join(f"- Fotograma {n}: f{n:02d}_completo.jpg y f{n:02d}_zoom.jpg (segundo {t} del vídeo)"
+                      for n, (_, _, t) in enumerate(items, 1))
+    return f"""Eres un perito de taller que revisa la entrada de un vehículo a partir de un vídeo
+grabado dando la vuelta al coche. Te paso {len(items)} fotogramas, en orden. De cada uno hay dos imágenes:
+"_completo" (el fotograma entero) y "_zoom" (su parte inferior AMPLIADA, donde están paragolpes,
+pasos de rueda, llantas y bajos de las puertas: busca ahí los daños pequeños).
+
+{lista}
+
+Para CADA fotograma indica desde qué vista se ve el coche ("vista"), hacia dónde apunta el morro
+EN LA IMAGEN ("morro": izquierda, derecha, camara o fondo), el color, la matrícula si se lee, y los
+daños REALES visibles, también los pequeños y el desgaste. Si un daño se ve en varios fotogramas,
+repórtalo en cada uno donde se vea. Igual de importante: no confundas con daños la suciedad,
+los reflejos ni las formas normales del coche (los reflejos se mueven de un fotograma a otro;
+un daño sigue en el mismo sitio de la chapa).
+
+{criterios}
+- "imagen": 1 si la caja es del "_completo", 2 si es del "_zoom" (preferible para los daños pequeños).
+- "box_2d": caja ajustada al daño en ESA imagen, [ymin, xmin, ymax, xmax] con enteros de 0 a 1000.
+- vista: {", ".join(ZONAS)}
+- tipo: {", ".join(TIPOS)}
+
+Devuelve el JSON con "fotogramas": uno por fotograma, en orden, con su número "n"."""
+
+
+def _batch_schema():
+    frame = _frame_schema()
+    frame["properties"]["n"] = {"type": "INTEGER"}
+    frame["required"] = ["n"] + frame["required"]
+    return {"type": "OBJECT", "properties": {"fotogramas": {"type": "ARRAY", "items": frame}}, "required": ["fotogramas"]}
+
+
+class ClaudeVideoDetector(_Counted):
+    """Analiza el vídeo con Claude Code en la terminal de este Mac (suscripción de Claude).
+    Varios fotogramas por consulta y como mucho dos consultas a la vez."""
+    ventana_s = float(os.environ.get("CLAUDE_VIDEO_VENTANA_S", "1.5"))
+    provider = "claude"
+
+    def analizar_lote(self, items: list) -> list:
+        lotes = [items[i:i + CLAUDE_BATCH] for i in range(0, len(items), CLAUDE_BATCH)]
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            partes = list(ex.map(self._lote, lotes))
+        return [r for parte in partes for r in parte]
+
+    def _lote(self, items: list) -> list:
+        imgs, names = [], []
+        for n, (full, crops, _) in enumerate(items, 1):
+            imgs += [full, crops[0]]
+            names += [f"f{n:02d}_completo.jpg", f"f{n:02d}_zoom.jpg"]
+        prompt = _batch_prompt(items)
+        key = hashlib.sha1(b"".join(imgs) + prompt.encode() + CLAUDE_MODEL.encode()).hexdigest()
+        f = CACHE / f"claude_{key}.json"
+        if f.exists():
+            self._count("cached")
+            data = json.loads(f.read_text())
+        else:
+            self._count("calls")
+            try:
+                data = claude_cli.ask_json(prompt, imgs, _batch_schema(), names=names, timeout=900,
+                                           model=CLAUDE_MODEL, force=True)
+                f.write_text(json.dumps(data))
+            except claude_cli.ClaudeError as e:
+                print(f"  Claude: {e}")
+                self._count("failed")
+                return [FrameAnalisis() for _ in items]
+        by_n = {fr.get("n"): fr for fr in data.get("fotogramas") or [] if isinstance(fr, dict)}
+        out = []
+        for n in range(1, len(items) + 1):
+            fr = by_n.get(n)
+            out.append(rdet._parsear(json.dumps(fr)) if fr else FrameAnalisis())
+        return out
+
+
+QUEUE = Path(__file__).parent / "data" / "claude_queue"
+TERMINAL_WAIT = float(os.environ.get("RODI_TERMINAL_ESPERA_S", "2700"))  # 45 min
+
+
+class TerminalDetector(ClaudeVideoDetector):
+    """Claude en la terminal de este Mac (la sesión de Claude Code abierta): el servidor deja cada lote
+    de fotogramas en data/claude_queue/<trabajo>/ (imágenes + prompt.md + schema.json) y espera a que
+    aparezca respuesta.json. Claude, desde la terminal, mira las imágenes y escribe la respuesta."""
+    provider = "terminal"
+
+    def _lote(self, items: list) -> list:
+        imgs, names = [], []
+        for n, (full, crops, _) in enumerate(items, 1):
+            imgs += [full, crops[0]]
+            names += [f"f{n:02d}_completo.jpg", f"f{n:02d}_zoom.jpg"]
+        prompt = _batch_prompt(items)
+        key = hashlib.sha1(b"".join(imgs) + prompt.encode() + b"terminal").hexdigest()
+        cached = CACHE / f"terminal_{key}.json"
+        if cached.exists():
+            self._count("cached")
+            data = json.loads(cached.read_text())
+        else:
+            self._count("calls")
+            job = QUEUE / f"{time.strftime('%Y%m%d-%H%M%S')}_{key[:8]}"
+            job.mkdir(parents=True, exist_ok=True)
+            for name, img in zip(names, imgs):
+                (job / name).write_bytes(img)
+            (job / "prompt.md").write_text(prompt, encoding="utf-8")
+            schema = claude_cli._to_json_schema(_batch_schema())
+            (job / "schema.json").write_text(json.dumps(schema, ensure_ascii=False, indent=1), encoding="utf-8")
+            (job / "PENDIENTE").write_text(f"{len(items)} fotogramas\n")
+            answer, t0, data = job / "respuesta.json", time.time(), None
+            while time.time() - t0 < TERMINAL_WAIT:
+                if answer.exists():
+                    try:
+                        data = json.loads(answer.read_text(encoding="utf-8"))
+                        break
+                    except json.JSONDecodeError:
+                        pass  # se está escribiendo
+                time.sleep(2)
+            (job / "PENDIENTE").unlink(missing_ok=True)
+            if data is None:
+                self._count("failed")
+                (job / "CADUCADO").write_text("sin respuesta\n")
+                return [FrameAnalisis() for _ in items]
+            cached.write_text(json.dumps(data))
+        by_n = {fr.get("n"): fr for fr in data.get("fotogramas") or [] if isinstance(fr, dict)}
+        return [rdet._parsear(json.dumps(by_n[n])) if n in by_n else FrameAnalisis() for n in range(1, len(items) + 1)]
+
+
+def make_detector():
+    if VIDEO_AI == "claude" or (VIDEO_AI == "auto" and claude_cli.logged_in()):
+        return ClaudeVideoDetector()
+    if VIDEO_AI == "terminal":
+        return TerminalDetector()
+    return RodiVisionDetector()
 
 
 def _norm_plate(p: Optional[str]) -> str:
@@ -165,15 +375,17 @@ def analyze(video_path: Path, out_dir: Path, uploads: Path, plate: Optional[str]
     """Devuelve (damages, video_analysis). Lanza RuntimeError si no se puede analizar."""
     if engine is None:
         raise RuntimeError(f"Falta el motor de vídeo ({IMPORT_ERROR}). Instala: pip install opencv-python-headless")
-    if not ai_vision.configured():
-        raise RuntimeError("Falta GEMINI_API_KEY en backend/.env")
     t0 = time.time()
-    det = RodiVisionDetector()
+    det = make_detector()
+    if det.provider == "gemini" and not ai_vision.configured():
+        raise RuntimeError("Falta GEMINI_API_KEY en backend/.env (o iniciar sesión en Claude Code)")
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        ficha = engine.analizar_video(str(video_path), det, salida_dir=str(out_dir))
+        ficha = engine.analizar_video(str(video_path), det, salida_dir=str(out_dir), confianza_min=CONFIDENCE_MIN)
     except ValueError as e:  # vídeo ilegible
         raise RuntimeError(str(e)) from None
+    if det.provider == "terminal" and det.failed:
+        raise RuntimeError("Claude no ha respondido desde la terminal del Mac. Vuelve a lanzar el análisis.")
     if det.calls and det.failed >= det.calls * 0.5 and not det.cached:
         raise RuntimeError(f"La IA no ha respondido en {det.failed} de {det.calls} consultas (Gemini saturado o sin cuota). "
                            "Vuelve a intentarlo en unos minutos.")
@@ -191,6 +403,7 @@ def analyze(video_path: Path, out_dir: Path, uploads: Path, plate: Optional[str]
             "seen_frames": d.apariciones, "time_s": d.instante_s,
             "photo": _url(d.foto, uploads), "photo_detail": _url(d.foto_detalle, uploads),
             "note": d.nota,
+            "origin": d.origen,
             "position": d.posicion.model_dump() if d.posicion else None,
             "viewer": to_viewer(d.posicion),
         })
@@ -218,6 +431,7 @@ def analyze(video_path: Path, out_dir: Path, uploads: Path, plate: Optional[str]
     analysis = {
         "status": "done",
         "engine": "rodi-backend/rodi (N5)",
+        "provider": getattr(det, "provider", "gemini"),
         "prompt_version": rdet.PROMPT_VERSION,
         "duration_s": ficha.duracion_s,
         "frames_analyzed": ficha.frames_analizados,
@@ -227,6 +441,10 @@ def analyze(video_path: Path, out_dir: Path, uploads: Path, plate: Optional[str]
         "plate_read": read, "plate_reads": ficha.matricula_lecturas, "plate_match": plate_match,
         "color": ficha.color,
         "diagram": _url(ficha.diagrama, uploads),
+        "key_frames": [{"zone": z, "zone_label": ZONE_LABELS.get(z, z), "photo": _url(p, uploads),
+                        "damages": [d["id"] for d in damages if d["zone"] == z]}
+                       for z, p in ficha.fotos_clave.items()],
+        "clean_zones": [ZONE_LABELS.get(z, z) for z in ficha.zonas_cubiertas if not any(d["zone"] == z for d in damages)],
         "discarded": discarded,
         "warnings": warnings,
         "ai_calls": det.calls, "ai_failed": det.failed, "ai_cached": det.cached,
