@@ -811,7 +811,46 @@ function useUploads(send) {
 
 // ---------------------------------------------------------------- Paso 1: medidas
 
-function SizeResult({ entry, onRetry }) {
+function DotInput({ onSave }) {
+  const [dot, setDot] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await onSave(dot);
+      buzz("ok");
+    } catch (e) {
+      setError(e.message.replace(/^Error \d+: /, ""));
+      buzz("error");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="dot-input">
+      <label htmlFor="dot-manual">Escríbela mirando el neumático (las 4 cifras del óvalo DOT):</label>
+      <div className="dot-row">
+        <input
+          id="dot-manual"
+          className="input dot-field"
+          inputMode="numeric"
+          maxLength={4}
+          placeholder="4921"
+          value={dot}
+          onChange={(e) => setDot(e.target.value.replace(/\D/g, "").slice(0, 4))}
+        />
+        <button className="btn dark" onClick={save} disabled={busy || dot.length !== 4}>
+          {busy ? "…" : "Guardar"}
+        </button>
+      </div>
+      {error && <span className="error">{error}</span>}
+    </div>
+  );
+}
+
+function SizeResult({ entry, onRetry, onDot }) {
   if (!entry || entry.status === "analyzing") return null;
   const sw = entry.sidewall;
   if (entry.status === "done" && sw && sw.valid) {
@@ -823,8 +862,18 @@ function SizeResult({ entry, onRetry }) {
         </b>
         <span>
           {sw.load_kg} kg · {sw.speed_kmh} km/h
-          {sw.dot_year ? ` · fabricado ${sw.dot_week}/${sw.dot_year} (${sw.age_years} años)` : " · DOT no leído"}
+          {sw.dot_year ? ` · fabricado ${sw.dot_week}/${sw.dot_year} (${sw.age_years} años)` : ""}
         </span>
+        {!sw.dot_year && (
+          <>
+            <span className="dot-warn">
+              {sw.dot_status === "doubtful" ? "⚠ La fecha DOT no se lee clara." : "No se ha leído la fecha DOT (suele estar solo en un lado del neumático)."}
+            </span>
+            <DotInput onSave={onDot} />
+          </>
+        )}
+        {sw.dot_status === "manual" && <span className="dot-warn">Fecha DOT escrita a mano.</span>}
+        {sw.dot_status === "single" && <span className="dot-warn">Fecha DOT leída una sola vez: compruébala.</span>}
       </div>
     );
   }
@@ -883,7 +932,14 @@ function SizesStep({ inspection, onUpdate, onNext }) {
         onRetry={() => up.retry(axle)}
         onFile={(f) => up.upload(axle, f)}
       />
-      <SizeResult entry={entry} onRetry={() => retryRead(axle)} />
+      <SizeResult
+        entry={entry}
+        onRetry={() => retryRead(axle)}
+        onDot={async (dot) => {
+          const fresh = await api.setDot(inspection.id, axle, dot);
+          onUpdate((prev) => mergeInspection(prev, fresh));
+        }}
+      />
     </>
   );
 

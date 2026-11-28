@@ -545,6 +545,34 @@ def reanalyze_size(inspection_id: str, axle: str, background: BackgroundTasks):
     return insp
 
 
+class DotIn(BaseModel):
+    dot: str  # 4 cifras: semana + año, p. ej. "4921"
+
+
+@app.post("/api/inspections/{inspection_id}/size/{axle}/dot")
+def set_size_dot(inspection_id: str, axle: str, body: DotIn):
+    """El mecánico escribe la fecha DOT cuando la IA no la ha podido leer."""
+    dot = re.sub(r"\D", "", body.dot)
+    if len(dot) != 4 or not 1 <= int(dot[:2]) <= 53:
+        raise HTTPException(400, "Escribe las 4 cifras del DOT: semana (01-53) y año, p. ej. 4921")
+    with LOCK:
+        insp = load(inspection_id)
+        entry = (insp.get("sizes") or {}).get(axle)
+        if not entry or not (entry.get("sidewall") or {}).get("width_mm"):
+            raise HTTPException(400, "Primero tiene que leerse la medida")
+        sw = entry["sidewall"]
+        size_txt = f"{sw['width_mm']}/{sw['aspect_pct']} R{sw['rim_in']} {sw.get('load_index') or ''}{sw.get('speed_symbol') or ''}"
+        parsed = parse_tyre_code(f"{size_txt} DOT {dot}")
+        if not parsed.get("dot_year"):
+            raise HTTPException(400, "; ".join(parsed.get("errors") or ["Fecha DOT no válida"]))
+        entry["sidewall"] = {**sw, **{k: parsed.get(k) for k in ("dot_week", "dot_year", "age_years")},
+                             "raw": parsed["raw"], "dot_status": "manual"}
+        entry["status"], entry["error"] = "done", None
+        apply_sizes(insp)
+        save(insp)
+    return insp
+
+
 @app.delete("/api/inspections/{inspection_id}/size/{axle}")
 def delete_size(inspection_id: str, axle: str):
     """Quitar la medida distinta de las traseras (vuelven a usar la de "all")."""

@@ -227,3 +227,11 @@ h2 { margin: 6px 0 0; font-size: 1.05rem; color: var(--muted); text-transform: u
 }
 .gallery-btn:active { background: var(--panel); }
 .gallery-btn.disabled { opacity: .45; pointer-events: none; }
+
+.dot-warn { font-size: .9rem; color: #7a5200; font-weight: 600; }
+
+.dot-input { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.dot-input label { font-size: .9rem; font-weight: 600; color: var(--muted); }
+.dot-row { display: flex; gap: 8px; }
+.dot-field { flex: 1; font-family: ui-monospace, Menlo, monospace; font-size: 1.5rem; font-weight: 800; letter-spacing: .2em; text-align: center; }
+.dot-row .btn { min-width: 110px; }
