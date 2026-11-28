@@ -246,16 +246,19 @@ def read_sidewall(image: Path, attempts: int = 3) -> dict:
     (o si solo una la ve y las demás no ven nada); si cada lectura dice una fecha distinta, se marca
     como dudosa y no se usa para calcular la antigüedad.
     """
-    sizes, dots, raws = [], [], []
+    sizes, dots, raws, dot_texts = [], [], [], []
     for i in range(attempts):
         r = _ask(SIDEWALL_PROMPT, image, SIDEWALL_SCHEMA, temperature=0.1 + 0.3 * i, accurate=True)
         if r.get("size_code"):
             p = parse_tyre_code(r["size_code"])
             if p.get("width_mm"):
                 sizes.append(p)
-        d = _dot_date(r.get("dot_date"), r.get("dot_code"))
+        # Fecha DOT: del campo dedicado; si no, del texto leído (a veces la ve pero no la separa).
+        # Una fecha suelta no basta: tiene que coincidir en dos lecturas (ver la votación más abajo).
+        d = _dot_date(r.get("dot_date"), r.get("dot_code")) or _dot_date(r.get("raw_text"))
         dots.append(d)
         raws.append(r.get("raw_text") or "")
+        dot_texts.append(r.get("dot_code") or "")
         # Parar cuando dos lecturas seguidas coinciden en medida y fecha (no fiarse de una sola)
         if i >= 1 and d and dots[-2] == d and len(sizes) >= 2 and \
                 all(sizes[-1].get(f) == sizes[-2].get(f) for f in SIZE_FIELDS):
@@ -286,7 +289,19 @@ def read_sidewall(image: Path, attempts: int = 3) -> dict:
 
     text = best["raw"] + (f" DOT {dot}" if dot else "")
     result = parse_tyre_code(text)
+    # Marca y código DOT completo a partir del texto leído
+    brand = next((b for b in (parse_tyre_code(t).get("brand") for t in raws + [best["raw"]]) if b), None)
+    dot_full = None
+    if dot:
+        with_date = [t for t in dot_texts if dot in t.replace(" ", "")]
+        if with_date:
+            full = parse_tyre_code(Counter(with_date).most_common(1)[0][0] if with_date[0].upper().startswith("DOT")
+                                   else "DOT " + Counter(with_date).most_common(1)[0][0])
+            dot_full, result["dot_plant"] = full.get("dot_full"), full.get("dot_plant")
     result.update({
+        "brand": brand,
+        "dot_full": dot_full,
+        "model": _working_accurate if last_provider == "gemini" else last_provider,
         "source": "ia",
         "readings": len(dots),
         "confidence": round(size_conf, 2),

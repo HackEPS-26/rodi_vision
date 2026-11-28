@@ -19,36 +19,52 @@ App para la revisión de entrada de vehículos en el taller (reto Rodi Motor Ser
 
 ## Script de corrección (N1 y N2)
 
-`backend/score.py` recibe los datos de prueba y devuelve **un JSON por elemento** (más `resultados.json` con todos).
+`backend/score.py` recibe los datos de prueba y devuelve **un JSON por elemento**, más `results.json` (todos, con resumen) y `results.csv` (tabla para revisar a ojo).
 
 ```bash
 cd backend
 # N1: texto transcrito del flanco (un código por línea, CSV id,texto o JSON)
-python3 score.py n1 examples/n1_ejemplo.txt
+python3 score.py n1 examples/n1_ejemplo.txt --validar --esperado examples/n1_respuestas.csv
 python3 score.py n1 --texto "205/55 R16 91V DOT 4B2X 3423"
 
 # N2: fotos del flanco (una foto o una carpeta)
-python3 score.py n2 carpeta_de_fotos/
+python3 score.py n2 carpeta_de_fotos/ --validar
 
-# Opciones
-#   -o CARPETA          carpeta de salida (por defecto resultados_n1 / resultados_n2)
-#   --formato en        nombres de campo en inglés (por defecto, español)
-#   --esperado FICHERO  CSV/JSON con las respuestas correctas -> % de acierto por campo
-#   --sin-cache         (N2) volver a leer las fotos
+# -o CARPETA salida · --esperado FICHERO % de acierto · --validar contra el esquema · --sin-cache (N2)
 ```
 
-Ejemplo de salida (`1.json`):
+### Formato `rodi-vision/tyre-reading` v1.0
+Contrato formal: [`backend/schemas/tyre-reading.schema.json`](backend/schemas/tyre-reading.schema.json) (JSON Schema 2020-12).
+
 ```json
-{"id": "1", "nivel": 1, "entrada": "205/55 R16 91V DOT 4B2X 3423", "medida": "205/55 R16 91V",
- "ancho_mm": 205, "perfil": 55, "construccion": "R", "llanta_pulgadas": 16,
- "indice_carga": 91, "carga_kg": 615, "codigo_velocidad": "V", "velocidad_kmh": 240,
- "dot": "3423", "dot_semana": 34, "dot_anio": 2023, "antiguedad_anios": 3,
- "marcas": [], "valido": true, "avisos": [], "errores": []}
+{
+  "schema": "rodi-vision/tyre-reading", "version": "1.0", "id": "1", "level": 1,
+  "source": { "type": "text", "text": "MICHELIN 205/55 R16 91V DOT 4B2X 3423", "file": null, "sha1": null },
+  "result": { "tyre": {
+    "brand": "Michelin",
+    "size": { "text": "205/55 R16", "type_prefix": null, "width_mm": 205, "aspect_ratio_pct": 55,
+              "construction": "R", "zr": false, "rim_diameter_in": 16, "commercial": false },
+    "service": { "text": "91V", "load_index": 91, "load_kg": 615, "load_index_dual": null, "load_kg_dual": null,
+                 "speed_symbol": "V", "speed_max_kmh": 240, "speed_above_max": false },
+    "manufacture": { "dot_full": "DOT 4B2X 3423", "plant_code": "4B", "date_code": "3423",
+                     "week": 34, "year": 2023, "iso_week": "2023-W34", "age_years": 3 },
+    "markings": [] } },
+  "quality": { "valid": true, "confidence": { "size": 1.0, "dot": 1.0 }, "dot_status": "confirmed", "readings": null },
+  "evidence": { "text_read": null, "dot_candidates": [], "model": "n1_parser (reglas)" },
+  "warnings": [], "errors": [],
+  "processing": { "engine": "rodi-vision", "engine_version": "0.5", "processed_at": "2026-11-28T18:04:06+00:00", "seconds": null }
+}
 ```
 
-- **N1** no usa ningún servicio externo (solo Python 3.9+).
-- **N2** usa Gemini (`GEMINI_API_KEY` en `backend/.env`) y Pillow. Lee cada foto 2-3 veces y vota la medida y la fecha DOT por separado; la fecha solo se da por buena si dos lecturas coinciden. Las lecturas se guardan en caché (`backend/data/score_cache/`) para no repetir consultas.
-- Si Rodi pide otros nombres de campo, se cambian en `FIELD_NAMES` dentro de `score.py`.
+**Por qué este formato**
+- **Un mismo sobre para todos los niveles**: cambia solo `result` (`tyre` en N1/N2; `tread` en N3 y `damages` en N5 cuando existan).
+- **Versionado** (`schema` + `version`): añadir campos es una versión menor y no rompe a quien ya lo lee.
+- **Estructura de la norma del neumático**: medida (ETRTO), descripción de servicio (carga + velocidad), fabricación (DOT/TIN) y marcas.
+- **Unidades en el nombre** (`width_mm`, `load_kg`, `speed_max_kmh`) y **fechas ISO** (`2023-W34`): sin ambigüedad.
+- **Calidad y evidencia separadas del dato**: confianza por campo, estado del DOT (`confirmed` = dos lecturas coinciden, `single`, `doubtful`, `not_found`, `manual`), texto leído y modelo usado. No solo damos el dato: decimos lo seguros que estamos y por qué.
+- **Validable**: `--validar` comprueba cada documento contra el esquema.
+
+**Requisitos**: N1 solo Python 3.9+. N2 usa Gemini (`GEMINI_API_KEY` en `backend/.env`) y Pillow; cada foto se lee 2-3 veces y la fecha DOT solo se confirma si dos lecturas coinciden. Las lecturas del modelo bueno se guardan en caché (`backend/data/score_cache/`).
 
 ## Arrancar
 

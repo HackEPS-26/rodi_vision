@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Rodi Vision · script de corrección de los niveles 1 y 2.
 
-Recibe los datos de prueba y devuelve UN JSON POR ELEMENTO, más un resumen con todos.
+Recibe los datos de prueba y devuelve UN JSON POR ELEMENTO con el formato
+`rodi-vision/tyre-reading` (contrato formal en schemas/tyre-reading.schema.json),
+más un resumen `results.json` y una tabla `results.csv`.
 
   Nivel 1 (texto transcrito del flanco):
-    python3 score.py n1 codigos.txt                 # un código por línea
+    python3 score.py n1 codigos.txt                 # un código por línea (# = comentario)
     python3 score.py n1 codigos.csv                 # columnas id,texto (o solo texto)
     python3 score.py n1 codigos.json                # ["205/55 R16 91V", ...] o {"id": "texto"}
     python3 score.py n1 --texto "205/55 R16 91V DOT 4B2X 3423"
@@ -15,13 +17,12 @@ Recibe los datos de prueba y devuelve UN JSON POR ELEMENTO, más un resumen con 
 
   Opciones:
     -o, --salida CARPETA   dónde dejar los JSON (por defecto resultados_n1 / resultados_n2)
-    --formato es|en        nombres de los campos en español (por defecto) o en inglés
-    --esperado FICHERO     CSV/JSON con las respuestas correctas: calcula el % de acierto
+    --esperado FICHERO     CSV/JSON con las respuestas correctas: % de acierto por campo
+    --validar              comprobar cada JSON contra el esquema (necesita `pip install jsonschema`)
     --sin-cache            (N2) volver a leer las fotos aunque ya se hayan leído
     --hilos N              (N2) fotos en paralelo (por defecto 2, por los límites de la IA)
 
 El N1 no usa ningún servicio externo. El N2 usa Gemini (GEMINI_API_KEY en backend/.env).
-Si Rodi pide otros nombres de campo, basta con cambiar FIELD_NAMES más abajo.
 """
 import argparse
 import csv
@@ -30,6 +31,7 @@ import json
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -37,54 +39,93 @@ sys.path.insert(0, str(HERE))
 
 from n1_parser import parse_tyre_code  # noqa: E402
 
+SCHEMA_ID = "rodi-vision/tyre-reading"
+SCHEMA_VERSION = "1.0"
+ENGINE_VERSION = "0.5"
+SCHEMA_FILE = HERE / "schemas" / "tyre-reading.schema.json"
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff"}
 CACHE = HERE / "data" / "score_cache"
-
-# Nombre de cada campo en el JSON de salida. Cambiar aquí si Rodi pide otro formato.
-FIELD_NAMES = {
-    "es": {
-        "id": "id", "level": "nivel", "input": "entrada", "size": "medida",
-        "width_mm": "ancho_mm", "aspect_pct": "perfil", "construction": "construccion", "rim_in": "llanta_pulgadas",
-        "load_index": "indice_carga", "load_kg": "carga_kg", "load_index_2": "indice_carga_2", "load_kg_2": "carga_kg_2",
-        "speed_symbol": "codigo_velocidad", "speed_kmh": "velocidad_kmh",
-        "dot_code": "dot", "dot_week": "dot_semana", "dot_year": "dot_anio", "age_years": "antiguedad_anios",
-        "flags": "marcas", "valid": "valido", "warnings": "avisos", "errors": "errores",
-        "read_text": "texto_leido", "confidence": "confianza", "dot_status": "dot_estado", "seconds": "tiempo_s",
-    },
-    "en": {
-        "id": "id", "level": "level", "input": "input", "size": "size",
-        "width_mm": "width_mm", "aspect_pct": "aspect_ratio", "construction": "construction", "rim_in": "rim_diameter_in",
-        "load_index": "load_index", "load_kg": "load_kg", "load_index_2": "load_index_2", "load_kg_2": "load_kg_2",
-        "speed_symbol": "speed_rating", "speed_kmh": "max_speed_kmh",
-        "dot_code": "dot_date_code", "dot_week": "dot_week", "dot_year": "dot_year", "age_years": "age_years",
-        "flags": "flags", "valid": "valid", "warnings": "warnings", "errors": "errors",
-        "read_text": "read_text", "confidence": "confidence", "dot_status": "dot_status", "seconds": "seconds",
-    },
-}
+DOT_STATUS = {"ok": "confirmed", "single": "single", "doubtful": "doubtful", "not_found": "not_found", "manual": "manual"}
 
 
-def size_text(r: dict):
-    if not r.get("width_mm"):
-        return None
-    load = f"{r['load_index']}" + (f"/{r['load_index_2']}" if r.get("load_index_2") else "") if r.get("load_index") else ""
-    return f"{r['width_mm']}/{r['aspect_pct']} {'ZR' if r.get('zr') else r.get('construction', 'R')}{r['rim_in']}" + \
-        (f"{'C' if r.get('commercial') else ''} {load}{r.get('speed_symbol') or ''}" if load or r.get("speed_symbol") else "")
+# ------------------------------------------------------------------ formato de salida
 
-
-def to_output(item_id: str, level: int, source: str, r: dict, fmt: str, extra=None) -> dict:
-    names = FIELD_NAMES[fmt]
-    out = {
-        "id": item_id, "level": level, "input": source, "size": size_text(r),
-        **{k: r.get(k) for k in ("width_mm", "aspect_pct", "construction", "rim_in", "load_index", "load_kg",
-                                  "load_index_2", "load_kg_2", "speed_symbol", "speed_kmh",
-                                  "dot_code", "dot_week", "dot_year", "age_years")},
-        "flags": r.get("flags") or [],
-        "valid": bool(r.get("valid")),
+def tyre_document(item_id: str, level: int, source: dict, r: dict, seconds=None) -> dict:
+    """Convierte el resultado interno (parser N1 o lectura N2) en el documento del contrato."""
+    size_txt = (f"{r['width_mm']}/{r['aspect_pct']} {'ZR' if r.get('zr') else r.get('construction') or 'R'}"
+                f"{r['rim_in']}{'C' if r.get('commercial') else ''}") if r.get("width_mm") else None
+    service_txt = None
+    if r.get("load_index") or r.get("speed_symbol"):
+        service_txt = f"{r.get('load_index') or ''}{'/' + str(r['load_index_2']) if r.get('load_index_2') else ''}{r.get('speed_symbol') or ''}"
+    week, year = r.get("dot_week"), r.get("dot_year")
+    if level == 1:
+        dot_status = "confirmed" if year else "not_found"
+        conf = {"size": 1.0 if r.get("valid") else 0.0, "dot": 1.0 if year else None}
+    else:
+        dot_status = DOT_STATUS.get(r.get("dot_status"), "not_found")
+        conf = {"size": r.get("confidence"),
+                "dot": {"confirmed": 1.0, "manual": 1.0, "single": 0.5}.get(dot_status) if year else None}
+    return {
+        "schema": SCHEMA_ID,
+        "version": SCHEMA_VERSION,
+        "id": item_id,
+        "level": level,
+        "source": source,
+        "result": {
+            "tyre": {
+                "brand": r.get("brand"),
+                "size": {
+                    "text": size_txt,
+                    "type_prefix": r.get("prefix"),
+                    "width_mm": r.get("width_mm"),
+                    "aspect_ratio_pct": r.get("aspect_pct"),
+                    "construction": r.get("construction"),
+                    "zr": bool(r.get("zr")),
+                    "rim_diameter_in": r.get("rim_in"),
+                    "commercial": bool(r.get("commercial")),
+                },
+                "service": {
+                    "text": service_txt,
+                    "load_index": r.get("load_index"),
+                    "load_kg": r.get("load_kg"),
+                    "load_index_dual": r.get("load_index_2"),
+                    "load_kg_dual": r.get("load_kg_2"),
+                    "speed_symbol": r.get("speed_symbol"),
+                    "speed_max_kmh": r.get("speed_kmh"),
+                    "speed_above_max": bool(r.get("speed_above")),
+                },
+                "manufacture": {
+                    "dot_full": r.get("dot_full"),
+                    "plant_code": r.get("dot_plant"),
+                    "date_code": r.get("dot_code") or (f"{week:02d}{year % 100:02d}" if week and year and year >= 2000 else None),
+                    "week": week,
+                    "year": year,
+                    "iso_week": f"{year}-W{week:02d}" if week and year else None,
+                    "age_years": r.get("age_years"),
+                },
+                "markings": r.get("flags") or [],
+            }
+        },
+        "quality": {
+            "valid": bool(r.get("valid")),
+            "confidence": conf,
+            "dot_status": dot_status,
+            "readings": r.get("readings") if level == 2 else None,
+        },
+        "evidence": {
+            "text_read": r.get("ai_raw") if level == 2 else None,
+            "dot_candidates": r.get("dot_candidates") or [],
+            "model": r.get("model") if level == 2 else "n1_parser (reglas)",
+        },
         "warnings": r.get("warnings") or [],
         "errors": r.get("errors") or [],
-        **(extra or {}),
+        "processing": {
+            "engine": "rodi-vision",
+            "engine_version": ENGINE_VERSION,
+            "processed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "seconds": seconds,
+        },
     }
-    return {names.get(k, k): v for k, v in out.items()}
 
 
 # ------------------------------------------------------------------ entradas
@@ -110,49 +151,44 @@ def read_n1_items(path: Path) -> list:
         return items
     if suffix == ".csv":
         rows = list(csv.reader(path.read_text(encoding="utf-8-sig").splitlines()))
-        if rows and any(h.strip().lower() in ("texto", "text", "code", "codigo", "código") for h in rows[0]):
+        names = ("texto", "text", "code", "codigo", "código")
+        if rows and any(h.strip().lower() in names for h in rows[0]):
             header = [h.strip().lower() for h in rows[0]]
-            ti = next(i for i, h in enumerate(header) if h in ("texto", "text", "code", "codigo", "código"))
+            ti = next(i for i, h in enumerate(header) if h in names)
             ii = header.index("id") if "id" in header else None
             return [(r[ii] if ii is not None else str(n), r[ti]) for n, r in enumerate(rows[1:], 1) if len(r) > ti]
         return [(r[0], r[1]) if len(r) >= 2 else (str(n), r[0]) for n, r in enumerate(rows, 1) if r]
     # Texto: un código por línea (se ignoran líneas vacías y comentarios con #); id = número de código
-    lines = [l.strip() for l in path.read_text(encoding="utf-8").splitlines()]
-    codes = [l for l in lines if l and not l.startswith("#")]
+    codes = [l.strip() for l in path.read_text(encoding="utf-8").splitlines()]
+    codes = [l for l in codes if l and not l.startswith("#")]
     return [(str(n), l) for n, l in enumerate(codes, 1)]
 
 
 def read_n2_items(path: Path) -> list:
-    if path.is_dir():
-        files = sorted(p for p in path.iterdir() if p.suffix.lower() in IMAGE_EXT)
-    else:
-        files = [path]
+    files = sorted(p for p in path.iterdir() if p.suffix.lower() in IMAGE_EXT) if path.is_dir() else [path]
     return [(p.stem, p) for p in files]
 
 
 # ------------------------------------------------------------------ niveles
 
-def run_n1(items, fmt):
-    return [to_output(safe_id(i), 1, text, parse_tyre_code(text), fmt) for i, text in items]
+def run_n1(items):
+    return [tyre_document(safe_id(i), 1, {"type": "text", "text": text, "file": None, "sha1": None}, parse_tyre_code(text))
+            for i, text in items]
 
 
-def _cache_key(image: Path) -> str:
-    return hashlib.sha1(image.read_bytes()).hexdigest()
-
-
-def run_n2_one(item, fmt, use_cache):
+def run_n2_one(item, use_cache):
     item_id, image = item
     t = time.time()
-    key = _cache_key(image)
-    cached = CACHE / f"n2_{key}.json"
+    sha1 = hashlib.sha1(image.read_bytes()).hexdigest()
+    cached = CACHE / f"n2_{sha1}.json"
     if use_cache and cached.exists():
         r = json.loads(cached.read_text())
     else:
         import ai_vision
         try:
             r = ai_vision.read_sidewall(image)
-            # Solo se guarda en caché una lectura del modelo bueno: si ha respondido un "lite"
-            # (que no ve bien el DOT), la próxima ejecución lo vuelve a intentar.
+            # Solo se guarda una lectura del modelo bueno: si ha respondido un "lite" (que no ve bien
+            # el DOT), la próxima ejecución lo vuelve a intentar.
             if ai_vision.last_provider != "gemini-lite":
                 CACHE.mkdir(parents=True, exist_ok=True)
                 cached.write_text(json.dumps(r, ensure_ascii=False))
@@ -160,56 +196,107 @@ def run_n2_one(item, fmt, use_cache):
                 r.setdefault("warnings", []).append("Leída con un modelo de reserva: el DOT puede faltar. Vuelve a ejecutar más tarde.")
         except Exception as e:  # nunca romper la corrección por una foto
             r = {"valid": False, "errors": [f"No se ha podido leer la foto: {e}"]}
-    extra = {"read_text": r.get("ai_raw"), "confidence": r.get("confidence"), "dot_status": r.get("dot_status"),
-             "seconds": round(time.time() - t, 1)}
-    return to_output(safe_id(item_id), 2, image.name, r, fmt, extra)
+    source = {"type": "image", "text": None, "file": image.name, "sha1": sha1}
+    return tyre_document(safe_id(item_id), 2, source, r, seconds=round(time.time() - t, 1))
 
 
-def run_n2(items, fmt, use_cache, threads):
+def run_n2(items, use_cache, threads):
     with ThreadPoolExecutor(max_workers=max(1, threads)) as ex:
-        return list(ex.map(lambda it: run_n2_one(it, fmt, use_cache), items))
+        return list(ex.map(lambda it: run_n2_one(it, use_cache), items))
 
 
-# ------------------------------------------------------------------ evaluación con respuestas correctas
+# ------------------------------------------------------------------ validación y evaluación
 
-def evaluate(results, expected_path: Path, fmt: str):
+def validate(docs) -> int:
+    try:
+        import jsonschema
+    except ImportError:
+        print("Para validar instala jsonschema: pip install jsonschema", file=sys.stderr)
+        return 1
+    validator = jsonschema.Draft202012Validator(json.loads(SCHEMA_FILE.read_text()))
+    bad = 0
+    for d in docs:
+        errs = sorted(validator.iter_errors(d), key=lambda e: list(e.path))
+        if errs:
+            bad += 1
+            print(f"  ✗ {d['id']}: " + "; ".join(f"{'/'.join(map(str, e.path)) or '(raíz)'}: {e.message}" for e in errs[:3]))
+    print(f"Validación contra {SCHEMA_FILE.name}: {len(docs) - bad}/{len(docs)} documentos correctos")
+    return bad
+
+
+FIELDS = [("width_mm", ("size", "width_mm")), ("aspect_ratio_pct", ("size", "aspect_ratio_pct")),
+          ("rim_diameter_in", ("size", "rim_diameter_in")), ("load_index", ("service", "load_index")),
+          ("speed_symbol", ("service", "speed_symbol")), ("dot_week", ("manufacture", "week")),
+          ("dot_year", ("manufacture", "year"))]
+PARSER_KEY = {"width_mm": "width_mm", "aspect_ratio_pct": "aspect_pct", "rim_diameter_in": "rim_in",
+              "load_index": "load_index", "speed_symbol": "speed_symbol", "dot_week": "dot_week", "dot_year": "dot_year"}
+
+
+def evaluate(docs, expected_path: Path):
     """Compara con un CSV/JSON de respuestas: id + texto correcto (p. ej. "205/55 R16 91V DOT 3423")."""
-    names = FIELD_NAMES[fmt]
     truth = dict(read_n1_items(expected_path))
-    fields = ["width_mm", "aspect_pct", "rim_in", "load_index", "speed_symbol", "dot_week", "dot_year"]
-    ok = {f: 0 for f in fields}
-    total = {f: 0 for f in fields}
-    full = 0
-    lines = []
-    for r in results:
-        exp_text = truth.get(r[names["id"]])
+    ok = {f: 0 for f, _ in FIELDS}
+    total = {f: 0 for f, _ in FIELDS}
+    full, fails, n = 0, [], 0
+    for d in docs:
+        exp_text = truth.get(d["id"])
         if exp_text is None:
             continue
+        n += 1
         exp = parse_tyre_code(exp_text)
+        tyre = d["result"]["tyre"]
         all_ok = True
-        for f in fields:
-            if exp.get(f) is None:
+        for f, (sec, key) in FIELDS:
+            want = exp.get(PARSER_KEY[f])
+            if want is None:
                 continue
             total[f] += 1
-            if r.get(names[f]) == exp.get(f):
+            if tyre[sec][key] == want:
                 ok[f] += 1
             else:
                 all_ok = False
         full += all_ok
         if not all_ok:
-            lines.append(f"  ✗ {r[names['id']]}: esperado «{exp_text}» · leído «{r.get(names['size']) or '-'}» DOT {r.get(names['dot_code']) or '-'}")
-    n = sum(1 for r in results if r[names["id"]] in truth)
+            got = f"{tyre['size']['text'] or '-'} {tyre['service']['text'] or ''} DOT {tyre['manufacture']['date_code'] or '-'}"
+            fails.append(f"  ✗ {d['id']}: esperado «{exp_text}» · obtenido «{got}»")
     print(f"\nAcierto sobre {n} elementos con respuesta conocida:")
-    for f in fields:
+    for f, _ in FIELDS:
         if total[f]:
-            print(f"  {names[f]:20} {100 * ok[f] / total[f]:5.1f} %  ({ok[f]}/{total[f]})")
+            print(f"  {f:18} {100 * ok[f] / total[f]:5.1f} %  ({ok[f]}/{total[f]})")
     if n:
-        print(f"  {'TODO CORRECTO':20} {100 * full / n:5.1f} %  ({full}/{n})")
-    if lines:
-        print("Fallos:\n" + "\n".join(lines))
+        print(f"  {'TODO CORRECTO':18} {100 * full / n:5.1f} %  ({full}/{n})")
+    if fails:
+        print("Fallos:\n" + "\n".join(fails))
 
 
-# ------------------------------------------------------------------ main
+# ------------------------------------------------------------------ salida
+
+def write_outputs(docs, out: Path, level: int):
+    out.mkdir(parents=True, exist_ok=True)
+    for d in docs:
+        (out / f"{d['id']}.json").write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    valid = sum(1 for d in docs if d["quality"]["valid"])
+    with_dot = sum(1 for d in docs if d["result"]["tyre"]["manufacture"]["year"])
+    batch = {
+        "schema": f"{SCHEMA_ID}/batch", "version": SCHEMA_VERSION, "level": level,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "summary": {"items": len(docs), "valid": valid, "with_dot": with_dot},
+        "items": docs,
+    }
+    (out / "results.json").write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Tabla para revisarlo a ojo (o abrir en Excel)
+    with (out / "results.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "medida", "servicio", "carga_kg", "velocidad_kmh", "marca", "dot", "semana", "año",
+                    "antigüedad", "marcas", "válido", "dot_estado", "avisos/errores"])
+        for d in docs:
+            t, q = d["result"]["tyre"], d["quality"]
+            w.writerow([d["id"], t["size"]["text"], t["service"]["text"], t["service"]["load_kg"], t["service"]["speed_max_kmh"],
+                        t["brand"], t["manufacture"]["date_code"], t["manufacture"]["week"], t["manufacture"]["year"],
+                        t["manufacture"]["age_years"], " ".join(t["markings"]), q["valid"], q["dot_status"],
+                        "; ".join(d["errors"] + d["warnings"])])
+    return valid, with_dot
+
 
 def main():
     ap = argparse.ArgumentParser(description="Rodi Vision · corrección N1 (texto) y N2 (fotos)")
@@ -217,8 +304,8 @@ def main():
     ap.add_argument("entrada", nargs="?", help="fichero o carpeta de entrada")
     ap.add_argument("--texto", help="(N1) un único código de neumático")
     ap.add_argument("-o", "--salida", help="carpeta de salida")
-    ap.add_argument("--formato", choices=["es", "en"], default="es")
     ap.add_argument("--esperado", help="respuestas correctas para calcular el acierto")
+    ap.add_argument("--validar", action="store_true", help="validar cada JSON contra el esquema")
     ap.add_argument("--sin-cache", action="store_true")
     ap.add_argument("--hilos", type=int, default=2)
     a = ap.parse_args()
@@ -230,7 +317,7 @@ def main():
             items = read_n1_items(Path(a.entrada))
         else:
             ap.error("indica un fichero o --texto")
-        results = run_n1(items, a.formato)
+        docs, level = run_n1(items), 1
     else:
         if not a.entrada:
             ap.error("indica una foto o una carpeta de fotos")
@@ -238,22 +325,20 @@ def main():
         if not items:
             ap.error("no hay fotos en la entrada")
         print(f"Leyendo {len(items)} foto(s) con IA…", file=sys.stderr)
-        results = run_n2(items, a.formato, not a.sin_cache, a.hilos)
+        docs, level = run_n2(items, not a.sin_cache, a.hilos), 2
 
     out = Path(a.salida or f"resultados_{a.nivel}")
-    out.mkdir(parents=True, exist_ok=True)
-    names = FIELD_NAMES[a.formato]
-    for r in results:
-        (out / f"{r[names['id']]}.json").write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
-    (out / "resultados.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    valid = sum(1 for r in results if r[names["valid"]])
-    print(f"{len(results)} elemento(s) · {valid} válido(s) · JSON en {out}/")
-    for r in results:
-        print(f"  {r[names['id']]:>12} → {r[names['size']] or '—':24} DOT {r.get(names['dot_code']) or '—':5} "
-              f"{'' if r[names['valid']] else '⚠ ' + '; '.join(r[names['errors']])}")
+    valid, with_dot = write_outputs(docs, out, level)
+    print(f"{len(docs)} elemento(s) · {valid} válido(s) · {with_dot} con fecha DOT · resultados en {out}/")
+    for d in docs:
+        t = d["result"]["tyre"]
+        msg = "; ".join(d["errors"]) if d["errors"] else ""
+        print(f"  {d['id']:>14} → {(t['size']['text'] or '—') + ' ' + (t['service']['text'] or ''):26} "
+              f"DOT {t['manufacture']['date_code'] or '—':5} {('⚠ ' + msg) if msg else ''}")
+    if a.validar:
+        validate(docs)
     if a.esperado:
-        evaluate(results, Path(a.esperado), a.formato)
+        evaluate(docs, Path(a.esperado))
 
 
 if __name__ == "__main__":

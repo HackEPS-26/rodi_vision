@@ -40,6 +40,13 @@ SIZE_RE = re.compile(
 )
 # Fecha DOT: 4 cifras (semana+año, desde 2000) o 3 cifras (semana+último dígito del año, antes de 2000)
 DOT_RE = re.compile(r"DOT[\sA-Z0-9]*?(?<!\d)(?P<date>\d{4}|\d{3})(?!\d)", re.IGNORECASE)
+# Fabricantes habituales en Europa (para reconocer la marca en el texto del flanco)
+BRANDS = ["Michelin", "Bridgestone", "Continental", "Goodyear", "Pirelli", "Dunlop", "Hankook", "Kumho", "Nexen",
+          "Toyo", "Yokohama", "Falken", "Firestone", "BFGoodrich", "Uniroyal", "Nokian", "Vredestein", "Cooper",
+          "General", "Barum", "Semperit", "Kleber", "Fulda", "Sava", "Kormoran", "Matador", "Laufenn", "Giti",
+          "Nankang", "Linglong", "Triangle", "Sailun", "Westlake", "Goodride", "Maxxis", "Avon", "GT Radial",
+          "Debica", "Tigar", "Riken", "Petlas", "Lassa", "Starmaxx", "Imperial", "Minerva", "Tracmax", "Rotalla"]
+
 FLAGS = {
     "XL": r"\bXL\b|REINFORCED",
     "RF": r"\bRF\b|RUN\s*FLAT|RUNFLAT|\bRFT\b",
@@ -112,6 +119,12 @@ def parse_tyre_code(text: str, today: Optional[date] = None) -> dict:
             result.update({"dot_code": code, "dot_week": week, "dot_year": year, "age_years": max(age, 0)})
 
     result["flags"] = [name for name, pat in FLAGS.items() if re.search(pat, up)]
+    result["brand"] = next((b for b in BRANDS if re.search(rf"\b{re.escape(b.upper())}\b", up)), None)
+    # Código DOT completo (TIN): "DOT" + fábrica + tamaño/fabricante + fecha. La fábrica son los 2 primeros caracteres.
+    tin = re.search(r"DOT\s*([A-Z0-9]{2})([A-Z0-9 ]{0,14}?)\s*(?<!\d)(\d{3,4})(?!\d)", up)
+    if tin:
+        result["dot_full"] = " ".join(f"DOT {tin.group(1)}{tin.group(2)} {tin.group(3)}".split())
+        result["dot_plant"] = tin.group(1)
     result["valid"] = m is not None and not result["errors"]
     return result
 
