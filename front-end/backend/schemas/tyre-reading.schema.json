@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rodi-vision/tyre-reading/1.1",
+  "title": "Rodi Vision · lectura de neumático (N1 texto, N2 foto)",
+  "description": "Un documento por elemento. El mismo sobre (schema, version, id, level, source, result, quality, evidence, warnings, errors, processing) servirá para N3 (result.tread) y N5 (result.damages).",
+  "type": "object",
+  "required": ["schema", "version", "id", "level", "source", "result", "quality", "warnings", "errors", "processing"],
+  "properties": {
+    "schema": { "const": "rodi-vision/tyre-reading" },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+$", "description": "Versión del formato. Campos nuevos = versión menor; cambios incompatibles = versión mayor." },
+    "id": { "type": "string", "description": "Identificador del elemento: nombre de la foto o número/id del código." },
+    "level": { "enum": [1, 2] },
+    "source": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["text", "image"] },
+        "text": { "type": ["string", "null"], "description": "N1: texto transcrito recibido." },
+        "file": { "type": ["string", "null"], "description": "N2: nombre de la foto." },
+        "sha1": { "type": ["string", "null"], "description": "N2: huella de la foto (trazabilidad)." }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["tyre"],
+      "properties": {
+        "tyre": {
+          "type": "object",
+          "required": ["size", "service", "manufacture", "markings"],
+          "properties": {
+            "brand": { "type": ["string", "null"], "description": "Fabricante del neumático (Michelin, Bridgestone...)." },
+            "model": { "type": ["string", "null"], "description": "Modelo del neumático (Turanza T005, Primacy 4...). Desde la versión 1.1." },
+            "size": {
+              "type": "object",
+              "description": "Medida según ETRTO: 205/55 R16.",
+              "properties": {
+                "text": { "type": ["string", "null"], "examples": ["205/55 R16"] },
+                "type_prefix": { "enum": [null, "P", "LT"], "description": "P = turismo (EE. UU.), LT = camioneta ligera." },
+                "width_mm": { "type": ["integer", "null"], "minimum": 100, "maximum": 400 },
+                "aspect_ratio_pct": { "type": ["integer", "null"], "minimum": 20, "maximum": 100, "description": "Alto del flanco en % del ancho." },
+                "construction": { "enum": [null, "R", "D", "B"], "description": "R radial, D diagonal, B diagonal cinturado." },
+                "zr": { "type": "boolean", "description": "Marcado ZR (más de 240 km/h)." },
+                "rim_diameter_in": { "type": ["number", "null"], "description": "Diámetro de llanta en pulgadas (16, 22.5...)." },
+                "commercial": { "type": "boolean", "description": "Sufijo C: neumático de furgoneta." }
+              }
+            },
+            "service": {
+              "type": "object",
+              "description": "Descripción de servicio: índice de carga + código de velocidad (91V).",
+              "properties": {
+                "text": { "type": ["string", "null"], "examples": ["91V", "121/118S"] },
+                "load_index": { "type": ["integer", "null"] },
+                "load_kg": { "type": ["integer", "null"], "description": "Carga máxima por neumático (kg)." },
+                "load_index_dual": { "type": ["integer", "null"], "description": "Segundo índice (montaje en rueda gemela)." },
+                "load_kg_dual": { "type": ["integer", "null"] },
+                "speed_symbol": { "type": ["string", "null"], "pattern": "^[A-Z]$" },
+                "speed_max_kmh": { "type": ["integer", "null"] },
+                "speed_above_max": { "type": "boolean", "description": "(Y) en neumático ZR: supera los 300 km/h." }
+              }
+            },
+            "manufacture": {
+              "type": "object",
+              "description": "Fabricación según el código DOT (TIN).",
+              "properties": {
+                "dot_full": { "type": ["string", "null"], "examples": ["DOT 4B2X 3423"] },
+                "plant_code": { "type": ["string", "null"], "description": "Fábrica: 2 primeros caracteres tras DOT." },
+                "date_code": { "type": ["string", "null"], "pattern": "^\\d{3,4}$", "description": "Semana + año (3423)." },
+                "week": { "type": ["integer", "null"], "minimum": 1, "maximum": 53 },
+                "year": { "type": ["integer", "null"] },
+                "iso_week": { "type": ["string", "null"], "pattern": "^\\d{4}-W\\d{2}$", "examples": ["2023-W34"] },
+                "age_years": { "type": ["integer", "null"], "minimum": 0 }
+              }
+            },
+            "markings": {
+              "type": "array",
+              "items": { "enum": ["XL", "RF", "M+S", "3PMSF"] },
+              "description": "XL reforzado, RF run-flat, M+S barro y nieve, 3PMSF invierno (copo de nieve)."
+            }
+          }
+        }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "required": ["valid"],
+      "properties": {
+        "valid": { "type": "boolean", "description": "Medida reconocida y valores plausibles." },
+        "confidence": {
+          "type": "object",
+          "properties": {
+            "size": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+            "dot": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+          }
+        },
+        "dot_status": {
+          "enum": ["confirmed", "single", "doubtful", "not_found", "manual"],
+          "description": "confirmed: dos lecturas coinciden · single: una sola lectura · doubtful: lecturas distintas (no se usa) · not_found: no se ve."
+        },
+        "readings": { "type": ["integer", "null"], "description": "N2: lecturas de la IA usadas para votar." }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "text_read": { "type": ["string", "null"], "description": "N2: texto que la IA ha leído en el flanco." },
+        "dot_candidates": { "type": "array", "items": { "type": "string" } },
+        "model": { "type": ["string", "null"] }
+      }
+    },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "errors": { "type": "array", "items": { "type": "string" } },
+    "processing": {
+      "type": "object",
+      "required": ["engine", "engine_version", "processed_at"],
+      "properties": {
+        "engine": { "const": "rodi-vision" },
+        "engine_version": { "type": "string" },
+        "processed_at": { "type": "string", "format": "date-time" },
+        "seconds": { "type": ["number", "null"] }
+      }
+    }
+  }
+}

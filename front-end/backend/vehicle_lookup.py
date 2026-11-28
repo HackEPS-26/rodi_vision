@@ -58,6 +58,22 @@ def _get(url: str, headers: Optional[dict] = None) -> bytes:
         raise RuntimeError(msg or f"HTTP {e.code}") from None  # clave, cuota, servidor caído: reintentable
 
 
+BRAND_NAMES = {"bmw": "BMW", "mg": "MG", "ds": "DS", "seat": "SEAT", "cupra": "CUPRA", "byd": "BYD", "kgm": "KGM",
+               "mercedes-benz": "Mercedes-Benz", "land rover": "Land Rover", "alfa romeo": "Alfa Romeo", "vw": "Volkswagen"}
+
+
+FUEL_NAMES = {"petrol": "Gasolina", "gasoline": "Gasolina", "diesel": "Diésel", "electric": "Eléctrico",
+              "hybrid": "Híbrido", "plug-in hybrid": "Híbrido enchufable", "lpg": "GLP", "cng": "GNC", "hydrogen": "Hidrógeno"}
+
+
+def fuel_name(v):
+    return FUEL_NAMES.get((v or "").strip().lower(), v)
+
+
+def brand_name(v):
+    return BRAND_NAMES.get((v or "").strip().lower(), v)
+
+
 def _clean(v):
     if isinstance(v, dict):  # RegCheck usa {"CurrentTextValue": "..."}
         v = v.get("CurrentTextValue") or v.get("CurrentValue")
@@ -83,14 +99,17 @@ def lookup_mycarplate(plate: str, key: str) -> Optional[dict]:
     ) if x)
     return {
         "provider": "MyCarPlate",
-        "brand": _clean(d.get("make")),
+        "brand": brand_name(_clean(d.get("make"))),
         "model": _clean(d.get("model")),
         "year": _year(d.get("year")),
-        "fuel": _clean(d.get("fuelType")),
+        "fuel": fuel_name(_clean(d.get("fuelType"))),
         "color": _clean(d.get("color")),
         "engine": engine or None,
         "env_label": d.get("envLabelCode"),  # etiqueta ambiental DGT: 0, ECO, C, B
         "vin": d.get("vin"),
+        # Ayudan a saber la carrocería y la generación (para elegir el modelo 3D)
+        "doors": d.get("doors"),
+        "versions": (d.get("versionOptions") or [])[:6],
     }
 
 
@@ -104,10 +123,10 @@ def lookup_regcheck(plate: str, username: str) -> Optional[dict]:
     d = json.loads(raw)
     return {
         "provider": "RegCheck",
-        "brand": _clean(d.get("MakeDescription") or d.get("CarMake")),
+        "brand": brand_name(_clean(d.get("MakeDescription") or d.get("CarMake"))),
         "model": _clean(d.get("ModelDescription") or d.get("CarModel")),
         "year": _year(d.get("RegistrationYear") or d.get("RegistrationDate")),
-        "fuel": _clean(d.get("Fuel") or d.get("FuelType")),
+        "fuel": fuel_name(_clean(d.get("Fuel") or d.get("FuelType"))),
         "color": _clean(d.get("Colour") or d.get("Color")),
         "engine": _clean(d.get("EngineSize")),
         "vin": d.get("VechileIdentificationNumber") or d.get("VehicleIdentificationNumber") or d.get("VIN"),

@@ -11,11 +11,103 @@ App para la revisión de entrada de vehículos en el taller (reto Rodi Motor Ser
 
 | Nivel | Estado |
 |---|---|
-| N1 · Descifrar el código | ✅ Parser en `backend/n1_parser.py` |
-| N2 · Leer el flanco | 🟡 `backend/ai_vision.py`: Gemini lee la foto (hasta 3 lecturas + votación + validación con el N1). Necesita `GEMINI_API_KEY` |
+| N1 · Descifrar el código | ✅ `backend/n1_parser.py` + `score.py n1` (medidas con/sin barra, ZR y (94Y), C/LT y doble índice, llantas 22,5, índices 50-160, DOT de 3 y 4 cifras, fechas futuras rechazadas) |
+| N2 · Leer el flanco | 🟡 `backend/ai_vision.py` + `score.py n2`: Gemini lee la foto (2-3 lecturas, votación de medida y DOT por separado). Falta medir el acierto con las fotos de Rodi |
 | N3 · Profundidad | ⏳ La foto de la banda se guarda. La IA NO se usa para el desgaste: se medirá con la plantilla de referencia |
 | N4 · Informe | ✅ `backend/n4_report.py` + página `report/`: semáforo, diagnóstico por zonas (alineación/presión), antigüedad DOT, recomendación por ejes, QR y PDF (imprimir desde el navegador) |
 | N5 · Vuelta 360° | ⏳ El vídeo se sube; falta el análisis |
+
+## Script de corrección (N1 y N2)
+
+`backend/score.py` recibe los datos de prueba y devuelve **un JSON por elemento**, más `results.json` (todos, con resumen) y `results.csv` (tabla para revisar a ojo).
+
+```bash
+cd backend
+# N1: texto transcrito del flanco (un código por línea, CSV id,texto o JSON)
+python3 score.py n1 examples/n1_ejemplo.txt --validar --esperado examples/n1_respuestas.csv
+python3 score.py n1 --texto "205/55 R16 91V DOT 4B2X 3423"
+
+# N2: fotos del flanco (una foto o una carpeta)
+python3 score.py n2 carpeta_de_fotos/ --validar
+
+# -o CARPETA salida · --esperado FICHERO % de acierto · --validar contra el esquema · --sin-cache (N2)
+```
+
+### Formato `rodi-vision/tyre-reading` v1.0
+Contrato formal: [`backend/schemas/tyre-reading.schema.json`](backend/schemas/tyre-reading.schema.json) (JSON Schema 2020-12).
+
+```json
+{
+  "schema": "rodi-vision/tyre-reading", "version": "1.0", "id": "1", "level": 1,
+  "source": { "type": "text", "text": "MICHELIN 205/55 R16 91V DOT 4B2X 3423", "file": null, "sha1": null },
+  "result": { "tyre": {
+    "brand": "Michelin",
+    "size": { "text": "205/55 R16", "type_prefix": null, "width_mm": 205, "aspect_ratio_pct": 55,
+              "construction": "R", "zr": false, "rim_diameter_in": 16, "commercial": false },
+    "service": { "text": "91V", "load_index": 91, "load_kg": 615, "load_index_dual": null, "load_kg_dual": null,
+                 "speed_symbol": "V", "speed_max_kmh": 240, "speed_above_max": false },
+    "manufacture": { "dot_full": "DOT 4B2X 3423", "plant_code": "4B", "date_code": "3423",
+                     "week": 34, "year": 2023, "iso_week": "2023-W34", "age_years": 3 },
+    "markings": [] } },
+  "quality": { "valid": true, "confidence": { "size": 1.0, "dot": 1.0 }, "dot_status": "confirmed", "readings": null },
+  "evidence": { "text_read": null, "dot_candidates": [], "model": "n1_parser (reglas)" },
+  "warnings": [], "errors": [],
+  "processing": { "engine": "rodi-vision", "engine_version": "0.5", "processed_at": "2026-11-28T18:04:06+00:00", "seconds": null }
+}
+```
+
+**Por qué este formato**
+- **Un mismo sobre para todos los niveles**: cambia solo `result` (`tyre` en N1/N2; `tread` en N3 y `damages` en N5 cuando existan).
+- **Versionado** (`schema` + `version`): añadir campos es una versión menor y no rompe a quien ya lo lee.
+- **Estructura de la norma del neumático**: medida (ETRTO), descripción de servicio (carga + velocidad), fabricación (DOT/TIN) y marcas.
+- **Unidades en el nombre** (`width_mm`, `load_kg`, `speed_max_kmh`) y **fechas ISO** (`2023-W34`): sin ambigüedad.
+- **Calidad y evidencia separadas del dato**: confianza por campo, estado del DOT (`confirmed` = dos lecturas coinciden, `single`, `doubtful`, `not_found`, `manual`), texto leído y modelo usado. No solo damos el dato: decimos lo seguros que estamos y por qué.
+- **Validable**: `--validar` comprueba cada documento contra el esquema.
+
+**Requisitos**: N1 solo Python 3.9+. N2 usa Gemini (`GEMINI_API_KEY` en `backend/.env`) y Pillow; cada foto se lee 2-3 veces y la fecha DOT solo se confirma si dos lecturas coinciden. Las lecturas del modelo bueno se guardan en caché (`backend/data/score_cache/`).
+
+## N3 · Profundidad del dibujo (IA + LiDAR)
+
+- **IA (Gerard):** foto de la banda con una moneda de 1 € en el surco (la corona dorada mide ~3,5 mm), testigos de desgaste (1,6 mm) y ejemplos medidos con profundímetro (`backend/references/manifest.json`, few-shot). Dos lecturas en paralelo y se promedian; si una falla, vale la otra.
+- **LiDAR del iPhone (app nativa, plugin `TreadScan` en `mobile/ios/App/App/TreadScan.swift`):** en iPhone/iPad Pro aparece «📐 Medir con LiDAR». ARKit da la profundidad (`sceneDepth`, 256×192). Se promedian ~20 fotogramas, se ajusta una superficie cuadrática a la banda (compensa la curvatura del neumático) y del relieve que sobra sale el perfil de lado a lado: los surcos son los valles. Devuelve la profundidad por zona, la distancia, la escala de la foto (mm/píxel), el ruido y una confianza.
+- **Fusión:** la medida del LiDAR se manda con la foto (`lidar`, JSON) y se añade al prompt como contraste. Si la IA no responde y el LiDAR tiene confianza media o alta, la rueda se queda con la medida del LiDAR (`tread_source: "lidar"`).
+- **Límites:** el LiDAR del iPhone tiene poca resolución para surcos de 2–8 mm (ruido típico de ±0,5–1 mm a 25–35 cm). Las 4 referencias actuales son todas de 5,0 mm: hacen falta ejemplos a 2, 3,5, 6 y 8 mm para que la IA no tienda a 5 mm. Falta medir el error con un banco de pruebas, como `eval_n5.py`.
+
+## N5 · Daños en el vídeo de 360°
+
+El motor es el de `../rodi-backend/rodi`, hecho por xji: fotogramas nítidos → daños por fotograma con IA → agrupar el mismo daño entre fotogramas → segunda opinión de cada candidato (descarta reflejos, suciedad, sensores...) → posición en el coche y cobertura de las 8 zonas. `backend/damage_video.py` lo integra en la inspección:
+
+- Al subir el vídeo desde la app se analiza en segundo plano (`insp.video_analysis.status`: `analyzing` → `done` / `error`).
+- Las llamadas a la IA pasan por `ai_vision.ask_json`, que usa la misma cadena de modelos de Gemini con reservas y respuesta estructurada. No hace falta el SDK `google-genai`. Las respuestas se guardan en `data/damage_cache`, así que repetir un análisis solo consulta los fotogramas que fallaron.
+- Los daños (`insp.damages`) salen numerados sobre el coche 3D y en la app, en la web del taller y en el informe del cliente («Carrocería a la entrada»). El taller confirma o descarta los que quedan «por confirmar».
+- Se comprueba que la matrícula leída en el vídeo coincida con la de la inspección.
+- Requiere `opencv-python-headless`. Ajustes: `RODI_VENTANA_S` (por defecto 1 s entre fotogramas) y `RODI_WORKERS` (por defecto 3 llamadas a la vez).
+
+### Cómo analiza el vídeo (v11)
+1. **Barrido** a 1 fotograma por segundo (el más nítido de cada segundo). Cada consulta lleva el fotograma completo más sus mitades superior e inferior **ampliadas**: en vídeos de móvil a 464×832, un picotazo ocupa muy pocos píxeles. La IA dice en qué imagen ve cada daño y su caja se pasa a coordenadas del fotograma.
+2. **Lado del coche calculado con geometría**, no preguntado (los modelos confunden su izquierda con la de la imagen):
+   - en las vistas laterales y de tres cuartos, el morro apuntando a la izquierda de la imagen significa que se ve el lado izquierdo del coche;
+   - en la vista frontal, la derecha de la imagen es el lado izquierdo del coche, y en la trasera, al revés;
+   - además se suaviza a lo largo de la vuelta: un fotograma suelto con el lado contrario al de sus vecinos se corrige.
+3. **Fotos clave:** el fotograma más nítido de cada una de las 8 vistas. Se analizan otra vez con el modelo preciso (cuando hay cuota) y salen en el informe, como en la ficha de Rodi.
+4. **Estado general:** las 8 fotos clave juntas, para el desgaste que se ve comparando (techo quemado por el sol, faros opacos, tapacubos que falta…).
+5. **Agrupar** el mismo daño entre fotogramas y **segunda opinión** de cada candidato. Solo se descarta lo que claramente no es un daño (reflejo, sensor, matrícula…); lo dudoso queda «Pendiente de verificar».
+
+Tipos de daño: rayada, golpe, picotazos, llanta rascada, deterioro, falta una pieza y otro.
+
+### Banco de pruebas con los vídeos de Rodi
+```bash
+cd backend
+python3 eval_n5.py                  # analiza los 5 vídeos de data/rodi_videos/videos-360 y compara con sus fichas
+python3 eval_n5.py --solo-evaluar   # vuelve a puntuar el último análisis
+```
+Un daño de la ficha de Rodi cuenta como encontrado si detectamos la misma pieza en el mismo lado, o algo en el mismo lado y en el mismo tramo del vídeo cuando una de las dos piezas no está identificada. Los vídeos son datos de Rodi: van en `backend/data/` (fuera de git) y no se publican.
+
+| Versión | Daños de Rodi encontrados | Claros (alta / media-alta) | Matrículas |
+|---|---|---|---|
+| Base (motor original, 1 fotograma cada 2 s) | — (falla por la cuota por minuto) | — | — |
+| v9: nuevos tipos de daño, contexto temporal y estado general | 7 / 29 | 3 / 11 | 5 / 5 |
+| v10: recortes ampliados y verificador menos estricto | 9 / 29 | 5 / 11 | 5 / 5 |
 
 ## Arrancar
 
@@ -23,6 +115,7 @@ App para la revisión de entrada de vehículos en el taller (reto Rodi Motor Ser
 ```bash
 cd backend
 pip install -r requirements.txt
+(cd tools && npm install)   # optimizador de los modelos 3D de Sketchfab
 python3 -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 - Admin: http://localhost:8000/admin/
@@ -73,7 +166,9 @@ npx cap open android   # abre Android Studio → ▶
 | GET | `/api/inspections` | Lista todas |
 | GET | `/api/inspections/{id}` | Detalle |
 | POST | `/api/inspections/{id}/tyres/{posicion}` | Sube una rueda (multipart): `sidewall`, `tread`, `code`, `inner`, `center`, `outer` |
-| POST | `/api/inspections/{id}/video` | Sube el vídeo de 360° (`video`) |
+| POST | `/api/inspections/{id}/video` | Sube el vídeo de 360° (`video`) y lanza el análisis de daños (N5) en segundo plano |
+| POST | `/api/inspections/{id}/video/analyze` | Vuelve a analizar el vídeo |
+| POST | `/api/inspections/{id}/damages/{n}` | El taller confirma o descarta un daño `{"status": "confirmed" \| "dismissed" \| "review"}` |
 | POST | `/api/inspections/{id}/complete` | Marca la inspección como terminada |
 | GET | `/api/inspections/{id}/report` | Informe N4 en JSON |
 | GET | `/api/inspections/{id}/qr.svg` | QR que apunta al informe del cliente |
@@ -82,6 +177,8 @@ npx cap open android   # abre Android Studio → ▶
 | DELETE | `/api/inspections/{id}` | Eliminar inspección |
 | POST | `/api/inspections/{id}/tyres/{posicion}/analyze` | Volver a analizar las fotos de una rueda |
 | GET | `/api/status` | Qué servicios externos están configurados |
+| GET | `/api/vehicles/{matricula}/model3d/candidates` | Modelos 3D reales candidatos (Sketchfab) |
+| POST | `/api/vehicles/{matricula}/model3d` | Elegir modelo 3D `{"uid": "..."}` o `{"uid": null}` para el genérico |
 | GET | `/api/parse?code=...` | Prueba del N1 |
 
 Posiciones: `front_left`, `front_right`, `rear_left`, `rear_right`.
@@ -93,7 +190,8 @@ Configuración en `backend/.env` (copiad `backend/.env.example`). Al cambiarlo, 
 |---|---|---|
 | [MyCarPlate](https://mycarplate.online/api) | Marca, modelo, año, combustible y color a partir de la matrícula | 100 consultas/mes |
 | [RegCheck](https://www.regcheck.org.uk) | Alternativa a MyCarPlate | 10 créditos; `5428GXS` es gratis para probar |
-| [Google Gemini](https://aistudio.google.com/apikey) | N2: leer la medida y el DOT de la foto del flanco. Si un modelo está saturado se prueba el siguiente (`MODELS` en `ai_vision.py`) | Nivel gratuito de AI Studio |
+| [Sketchfab](https://sketchfab.com/settings/password) | Modelo 3D real de cada coche (marca, modelo y año). Se elige solo si coincide claramente; en la web del taller se puede cambiar. Se descarga una vez a `backend/data/models3d/` y se optimiza (sin texturas, ~80.000 triángulos) con `backend/tools/optimize-glb.mjs`. Solo licencias Creative Commons: el autor y la licencia se muestran bajo el modelo | Gratis con cuenta (`SKETCHFAB_API_TOKEN`) |
+| [Google Gemini](https://aistudio.google.com/apikey) | Elegir el modelo 3D (`backend/model_match.py`): deduce generación y carrocería del coche y compara las miniaturas de Sketchfab con él (nota 0-10; ≥7 exacto, 5-6 «aproximado»). N2: leer la medida y el DOT de la foto del flanco. Si un modelo está saturado se prueba el siguiente (`MODELS` en `ai_vision.py`) | Nivel gratuito de AI Studio |
 
 Las consultas de matrícula se guardan en caché (tabla `plate_lookups`), así que cada matrícula solo gasta un crédito. La app solo consulta la API cuando la matrícula está completa.
 

@@ -1,0 +1,12 @@
+{
+  "name": "rodi-glb-tools",
+  "private": true,
+  "type": "module",
+  "description": "Optimiza los modelos 3D descargados de Sketchfab (sin texturas, simplificados)",
+  "dependencies": {
+    "@gltf-transform/core": "4.1.1",
+    "@gltf-transform/extensions": "4.1.1",
+    "@gltf-transform/functions": "4.1.1",
+    "meshoptimizer": "0.22.0"
+  }
+}

@@ -60,9 +60,10 @@ export const api = {
     }),
   inspection: (id) => request(`/api/inspections/${id}`),
   // Sube una foto de la rueda; el backend la analiza con IA y devuelve la inspección actualizada
-  uploadTyrePhoto: async (id, position, kind, file) => {
+  uploadTyrePhoto: async (id, position, kind, file, lidar = null) => {
     const form = new FormData();
     form.append(kind, await shrink(file));
+    if (lidar) form.append("lidar", JSON.stringify(lidar)); // medida del LiDAR de la misma toma
     return request(`/api/inspections/${id}/tyres/${position}`, { method: "POST", body: form });
   },
   // Foto de la medida: axle = "all" (las 4 ruedas) o "rear" (solo traseras, si llevan otra medida)
@@ -71,6 +72,19 @@ export const api = {
     form.append("photo", await shrink(file));
     return request(`/api/inspections/${id}/size/${axle}`, { method: "POST", body: form });
   },
+  // Lee la matrícula de una foto (para no tener que escribirla)
+  readPlate: async (file) => {
+    const form = new FormData();
+    form.append("photo", await shrink(file, 1600));
+    return request("/api/read-plate", { method: "POST", body: form });
+  },
+  // Fecha DOT escrita por el mecánico (4 cifras) si la IA no la ha leído
+  setDot: (id, axle, dot) =>
+    request(`/api/inspections/${id}/size/${axle}/dot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dot }),
+    }),
   reanalyzeSize: (id, axle) => request(`/api/inspections/${id}/size/${axle}/analyze`, { method: "POST" }),
   reanalyzeTread: (id, position) => request(`/api/inspections/${id}/tyres/${position}/analyze-tread`, { method: "POST" }),
   deleteSize: (id, axle) => request(`/api/inspections/${id}/size/${axle}`, { method: "DELETE" }),
@@ -80,6 +94,14 @@ export const api = {
     return request(`/api/inspections/${id}/video`, { method: "POST", body: form });
   },
   complete: (id) => request(`/api/inspections/${id}/complete`, { method: "POST" }),
+  // N5: relanzar el análisis del vídeo y confirmar/descartar un daño (confirmed | dismissed | review)
+  reanalyzeVideo: (id) => request(`/api/inspections/${id}/video/analyze`, { method: "POST" }),
+  reviewDamage: (id, damageId, status) =>
+    request(`/api/inspections/${id}/damages/${damageId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    }),
   report: (id) => request(`/api/inspections/${id}/report`),
   qrUrl: (id) => `${getApiUrl()}/api/inspections/${id}/qr.svg`,
   vehicles: (q = "") => request(`/api/vehicles?q=${encodeURIComponent(q)}`),

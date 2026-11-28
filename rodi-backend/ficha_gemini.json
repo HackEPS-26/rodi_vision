@@ -1,0 +1,63 @@
+{
+  "matricula": "0343KFV",
+  "matricula_origen": "video",
+  "matricula_lecturas": 7,
+  "fecha": "20261128-184403",
+  "video": "WhatsApp Video 2026-11-28 at 15.29.43.mp4",
+  "duracion_s": 38.21,
+  "frames_analizados": 26,
+  "zonas_cubiertas": [
+    "frontal",
+    "lateral_derecho",
+    "lateral_izquierdo",
+    "trasera",
+    "tres_cuartos_delantero_derecho",
+    "tres_cuartos_delantero_izquierdo",
+    "tres_cuartos_trasero_derecho",
+    "tres_cuartos_trasero_izquierdo"
+  ],
+  "zonas_sin_cobertura": [],
+  "danos": [
+    {
+      "id": 1,
+      "zona": "frontal",
+      "tipo": "rayada",
+      "pieza": "paragolpes delantero",
+      "instante_s": 4.84,
+      "confianza": 0.75,
+      "apariciones": 1,
+      "foto": "salida/0343KFV/0343KFV_20261128-184403/dano_1.jpg",
+      "foto_detalle": "salida/0343KFV/0343KFV_20261128-184403/dano_1_detalle.jpg",
+      "posicion": {
+        "x": 0.98,
+        "y": 0.5,
+        "z": 0.25,
+        "lado": "centro"
+      },
+      "estado": "confirmado",
+      "probabilidad": 0.85,
+      "nota": "rayada en paragolpes delantero"
+    },
+    {
+      "id": 2,
+      "zona": "tres_cuartos_delantero_izquierdo",
+      "tipo": "rayada",
+      "pieza": "aleta delantera",
+      "instante_s": 7.51,
+      "confianza": 0.85,
+      "apariciones": 2,
+      "foto": "salida/0343KFV/0343KFV_20261128-184403/dano_2.jpg",
+      "foto_detalle": "salida/0343KFV/0343KFV_20261128-184403/dano_2_detalle.jpg",
+      "posicion": {
+        "x": 0.82,
+        "y": 0.0,
+        "z": 0.45,
+        "lado": "izquierdo"
+      },
+      "estado": "confirmado",
+      "probabilidad": 0.9,
+      "nota": "pintura saltada y chapa deformada en aleta delantera"
+    }
+  ],
+  "diagrama": "salida/0343KFV/0343KFV_20261128-184403/diagrama.svg"
+}
