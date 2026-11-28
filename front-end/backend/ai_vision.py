@@ -24,6 +24,7 @@ from typing import Optional
 from PIL import Image, ImageOps
 
 import claude_cli
+import terminal_queue
 import vehicle_lookup  # noqa: F401  (carga backend/.env)
 from n1_parser import parse_tyre_code
 
@@ -45,7 +46,7 @@ class VisionError(Exception):
 
 
 def configured() -> bool:
-    return bool(os.environ.get("GEMINI_API_KEY"))
+    return bool(os.environ.get("GEMINI_API_KEY")) or terminal_queue.enabled()
 
 
 def _image_b64(path: Path, max_side: int = 1600) -> str:
@@ -146,7 +147,25 @@ def _generate(body: dict, accurate: bool = False, patience: float = 0) -> dict:
 
 
 def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False,
-             patience: float = 0) -> dict:
+             patience: float = 0, kind: str = None) -> dict:
+    """Pregunta a la IA. Si Gemini no responde y RODI_IA_TERMINAL=1, la consulta va a la cola de
+    Claude en la terminal del Mac (terminal_queue)."""
+    global last_provider
+    try:
+        return _ask_json(prompt, images, schema, temperature, accurate, patience)
+    except VisionError:
+        if not kind or not terminal_queue.enabled():  # solo las consultas marcadas van a la terminal
+            raise
+    try:
+        result = terminal_queue.ask(prompt, images, schema, kind=kind)
+        last_provider = "claude-terminal"
+        return result
+    except terminal_queue.TerminalTimeout as e:
+        raise VisionError(str(e)) from None
+
+
+def _ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False,
+              patience: float = 0) -> dict:
     """Pregunta a la IA con 0..n imágenes (bytes JPEG/PNG o rutas) y respuesta JSON con esquema.
 
     Orden: Gemini -> si falla, Claude Code en el ordenador (suscripción) -> si es una lectura que
@@ -206,8 +225,9 @@ def _ask_gemini(prompt: str, images: list, schema: dict, temperature: float = 0.
         raise VisionError("Gemini no ha devuelto una respuesta válida") from None
 
 
-def _ask(prompt: str, image: Path, schema: dict, temperature: float = 0.1, accurate: bool = False) -> dict:
-    return ask_json(prompt, [image], schema, temperature, accurate=accurate)
+def _ask(prompt: str, image: Path, schema: dict, temperature: float = 0.1, accurate: bool = False,
+         kind: str = None) -> dict:
+    return ask_json(prompt, [image], schema, temperature, accurate=accurate, kind=kind)
 
 
 # ---------------- N2: leer el flanco ----------------
@@ -301,7 +321,7 @@ def read_sidewall(image: Path, attempts: int = 3) -> dict:
     """
     sizes, dots, raws, dot_texts, brands, models = [], [], [], [], [], []
     for i in range(attempts):
-        r = _ask(SIDEWALL_PROMPT, image, SIDEWALL_SCHEMA, temperature=0.1 + 0.3 * i, accurate=True)
+        r = _ask(SIDEWALL_PROMPT, image, SIDEWALL_SCHEMA, temperature=0.1 + 0.3 * i, accurate=True, kind="flanco")
         if r.get("size_code"):
             p = parse_tyre_code(r["size_code"])
             if p.get("width_mm"):
@@ -460,7 +480,7 @@ def estimate_tread(image: Path, attempts: int = 2, lidar: Optional[dict] = None)
 
     def one(t):
         try:
-            return ask_json(prompt, ref_imgs + [image], TREAD_SCHEMA, temperature=t)
+            return ask_json(prompt, ref_imgs + [image], TREAD_SCHEMA, temperature=t, kind="desgaste")
         except VisionError as e:
             return e
 
@@ -502,7 +522,7 @@ def read_plate(image: Path) -> Optional[str]:
     import re as _re
     r = _ask("La foto muestra un coche o su matrícula. Transcribe la matrícula española EXACTAMENTE (formato actual "
              "'1234 BCD' o antiguo provincial 'L 1234 AB'). Devuélvela sin espacios ni guiones. Si no se ve, visible=false.",
-             image, PLATE_SCHEMA)
+             image, PLATE_SCHEMA, kind="matricula")
     plate = _re.sub(r"[^A-Z0-9]", "", (r.get("plate") or "").upper())
     if not r.get("visible") or not plate:
         return None
