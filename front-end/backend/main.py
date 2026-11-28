@@ -153,6 +153,9 @@ def insert_vehicle(v: dict) -> None:
         c.execute(f"INSERT INTO vehicles ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", vals)
 
 
+LOOKUP_LOCK = threading.Lock()  # una consulta externa a la vez (evita pagar dos veces la misma)
+
+
 def _cache_lookup(plate: str, data: dict) -> None:
     with db() as c:
         c.execute("INSERT OR REPLACE INTO plate_lookups VALUES (?, ?, ?)",
@@ -172,6 +175,17 @@ def cached_lookup(plate: str, allow_remote: bool):
         return (None, data["error"]) if data.get("not_found") else (data, None)
     if not allow_remote or not available_provider():
         return None, None
+    with LOOKUP_LOCK:
+        # Otra petición puede haberla consultado mientras esperábamos: no gastar otro crédito
+        with db() as c:
+            row = c.execute("SELECT data FROM plate_lookups WHERE plate = ?", (plate,)).fetchone()
+        if row:
+            data = json.loads(row["data"])
+            return (None, data["error"]) if data.get("not_found") else (data, None)
+        return _remote_lookup(plate)
+
+
+def _remote_lookup(plate: str):
     try:
         data = lookup_plate(plate)
     except PlateNotFound as e:

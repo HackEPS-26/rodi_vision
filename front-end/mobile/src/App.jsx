@@ -72,6 +72,17 @@ function inspectionCar(insp, screen) {
   return { scanning, sizeLabel: labels.join(" · ") || null, wheels, hud };
 }
 
+function VehicleLine({ vehicle }) {
+  if (!vehicle) return null;
+  const extra = [vehicle.fuel, vehicle.engine].filter(Boolean).join(" · ");
+  return (
+    <p className="vehicle-line">
+      <b>{vehicleName(vehicle) || "Vehículo"}</b>
+      {extra && <span> · {extra}</span>}
+    </p>
+  );
+}
+
 function Steps({ current }) {
   const steps = ["Medidas", "Desgaste", "Vuelta 360°"];
   return (
@@ -146,6 +157,7 @@ export default function App() {
             onWheelClick={screen === "wear" ? (pos) => document.getElementById(`tread-${pos}`)?.click() : null}
           />
         )}
+        {car && <VehicleLine vehicle={vehicle} />}
         {screen === "home" && <Home go={setScreen} onOpen={openInspection} />}
         {screen === "settings" && <Settings onBack={() => setScreen("home")} />}
         {screen === "new" && <NewInspection onStart={startWith} onBack={() => setScreen("home")} />}
@@ -301,8 +313,10 @@ function NewInspection({ onStart, onBack }) {
     return () => clearTimeout(t);
   }, [clean, complete]);
 
-  const known = info && info.plate === clean ? info.known : null;
-  const external = info && info.plate === clean ? info.external : null;
+  const fresh = info && info.plate === clean ? info : null; // respuesta para la matrícula escrita
+  const known = fresh ? fresh.known : null;
+  const external = fresh ? fresh.external : null;
+  const searching = complete && !fresh; // aún no ha llegado la respuesta
 
   async function start(e) {
     e.preventDefault();
@@ -346,8 +360,15 @@ function NewInspection({ onStart, onBack }) {
               <b>{vehicleName(external)}</b>
               {external.fuel && ` · ${external.fuel}`} · Vehículo nuevo, datos de {external.provider}
             </>
+          ) : searching ? (
+            <span className="searching">
+              <span className="spinner inline" /> Buscando datos del vehículo…
+            </span>
           ) : complete ? (
-            "Vehículo nuevo: se dará de alta automáticamente"
+            <>
+              Vehículo nuevo: se dará de alta automáticamente
+              {fresh?.error && <small className="block">Sin datos de la matrícula ({fresh.error})</small>}
+            </>
           ) : (
             "Escribe la matrícula completa"
           )}
