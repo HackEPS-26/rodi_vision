@@ -58,6 +58,8 @@ function injectCss() {
     box-shadow: 0 0 0 4px rgba(255,77,94,.35), 0 0 16px #ff4d5e; animation: car3dPulse 1.6s infinite; }
   .car3d-pin span { position: absolute; left: 18px; top: -4px; font: 600 11px/1.2 system-ui, sans-serif; color: #fff;
     background: rgba(4,16,26,.8); padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
+  .car3d-credit { position: absolute; right: 8px; bottom: 6px; left: 8px; text-align: right; font: 500 9px/1.25 system-ui, sans-serif;
+    color: rgba(190, 230, 255, .55); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .car3d-hud { position: absolute; left: 12px; top: 10px; font: 700 10px/1.3 ui-monospace, Menlo, monospace;
     color: #5ad1ff; letter-spacing: .14em; text-transform: uppercase; opacity: .85; pointer-events: none; }
   .car3d-hud i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #5ad1ff;
@@ -247,10 +249,20 @@ export function createCarViewer(container, options = {}) {
     visible: true,
   };
 
-  function setHud(text) {
-    hud.innerHTML = text ? `<i></i>${text}` : "";
+  function setHud(text, overrideText) {
+    if (overrideText === undefined) state.hudText = text;
+    const t = overrideText || text;
+    hud.innerHTML = t ? `<i></i>${String(t).replace(/</g, "&lt;")}` : "";
   }
   setHud(opts.hud);
+  const credit = document.createElement("div");
+  credit.className = "car3d-credit";
+  root.appendChild(credit);
+  function setCredit(text) {
+    state.creditText = text || null;
+    credit.textContent = text || "";
+    credit.hidden = !text;
+  }
 
   function makeTag(className, html) {
     const el = document.createElement("div");
@@ -276,62 +288,113 @@ export function createCarViewer(container, options = {}) {
     state.car = null;
     state.holo = [];
     state.wheels = {};
-    state.sizeTag = null;
+    if (state.sizeTag) {
+      state.sizeTag.element.remove();
+      scene.remove(state.sizeTag);
+      state.sizeTag = null;
+    }
   }
 
-  function holoify(object, color, list) {
+  // edgeAngle: ángulo mínimo para dibujar una arista (más alto = menos líneas). null = sin aristas.
+  function holoify(object, color, list, { skip = null, edgeAngle = 28 } = {}) {
     const meshes = [];
-    object.traverse((o) => o.isMesh && meshes.push(o));
+    object.traverse((o) => o.isMesh && !(skip && skip.has(o)) && meshes.push(o));
     for (const mesh of meshes) {
       const mat = holoMaterial(color);
       mesh.material = mat;
       list.push(mat);
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 28), edgeMaterial(color));
+      if (edgeAngle == null) continue;
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, edgeAngle), edgeMaterial(color));
+      edges.raycast = () => {};
       mesh.add(edges);
       list.push(edges.material);
     }
   }
 
-  async function setBody(body) {
+  function countFaces(object) {
+    let n = 0;
+    object.traverse((o) => {
+      if (o.isMesh && o.geometry) n += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+    });
+    return n;
+  }
+
+  // Carga el modelo: el real del coche (url de Sketchfab) o el genérico por carrocería.
+  // Mientras llega el real se ve el genérico; si el real falla, se queda el genérico.
+  async function setModel({ body, url = null, credit = null } = {}) {
     const name = BODY_TYPES.includes(body) ? body : "hatchback-sports";
-    if (name === state.body && state.car) return;
-    state.body = name;
+    state.wantBody = name;
+    state.wantUrl = url || null;
+    setCredit(url ? credit : null);
+    if (url && state.modelKey !== url && state.modelKey !== `body:${name}`) await showModel(`body:${name}`, `${opts.modelBase}${name}.glb`, false);
+    if (url) {
+      setHud(state.hudText ? state.hudText : "", "Cargando modelo real…");
+      const ok = await showModel(url, url, true);
+      setHud(state.hudText || "");
+      if (ok) return;
+      setCredit(null);
+    }
+    await showModel(`body:${name}`, `${opts.modelBase}${name}.glb`, false);
+  }
+
+  async function showModel(key, url, custom) {
+    if (state.modelKey === key && state.car) return true;
     let car;
     try {
-      car = await loadModel(`${opts.modelBase}${name}.glb`);
+      car = await loadModel(url);
     } catch (e) {
-      console.warn("car3d: no se ha podido cargar el modelo", e);
-      return;
+      console.warn("car3d: no se ha podido cargar el modelo", url, e);
+      return false;
     }
-    if (state.disposed || state.body !== name) return;
+    // ¿Sigue siendo el que se quiere? (puede haber cambiado mientras cargaba)
+    const wanted = key === state.wantUrl || key === `body:${state.wantBody}`;
+    if (state.disposed || !wanted || (state.modelKey === state.wantUrl && key !== state.wantUrl)) return false;
     clearCar();
+    state.modelKey = key;
 
-    // Normalizar: centrado en el origen, apoyado en el suelo, largo ~2,6
-    const box = new THREE.Box3().setFromObject(car);
-    const size = box.getSize(new THREE.Vector3());
-    const scale = 2.6 / Math.max(size.z, size.x);
-    car.scale.setScalar(scale);
-    const box2 = new THREE.Box3().setFromObject(car);
+    // Normalizar: largo del coche en el eje Z, centrado, apoyado en el suelo, largo ~2,6
+    const wrap = new THREE.Group();
+    wrap.add(car);
+    let size = new THREE.Box3().setFromObject(wrap).getSize(new THREE.Vector3());
+    if (custom && size.x > size.z * 1.15) car.rotation.y = Math.PI / 2; // modelos que miran hacia X
+    size = new THREE.Box3().setFromObject(wrap).getSize(new THREE.Vector3());
+    wrap.scale.setScalar(2.6 / Math.max(size.z, size.x));
+    const box2 = new THREE.Box3().setFromObject(wrap);
     const center = box2.getCenter(new THREE.Vector3());
-    car.position.set(-center.x, -box2.min.y, -center.z);
+    wrap.position.set(-center.x, -box2.min.y, -center.z);
+    wrap.updateMatrixWorld(true);
     state.zMin = box2.min.z - center.z;
     state.zMax = box2.max.z - center.z;
+    state.width = box2.max.x - box2.min.x;
     state.height = box2.max.y - box2.min.y;
     controls.target.set(0, state.height * 0.45, 0);
 
-    // Carrocería holográfica
-    const bodyNode = car.getObjectByName("body") || car;
-    holoify(bodyNode, HOLO, state.holo);
-    // Rueda de repuesto del SUV: también holográfica
-    const spare = car.getObjectByName("wheel-back");
-    if (spare) holoify(spare, HOLO, state.holo);
+    const faces = countFaces(car);
+    const edgeAngle = faces > 150_000 ? null : faces > 40_000 ? 45 : faces > 8_000 ? 35 : 28;
+    const wheelGroups = custom ? findWheelMeshes(car) : kenneyWheels(car);
+    const wheelMeshes = new Set(Object.values(wheelGroups).flat().flatMap((o) => meshesOf(o)));
 
-    // Ruedas
-    for (const [pos, nodeName] of Object.entries(WHEELS)) {
-      const node = car.getObjectByName(nodeName);
-      if (!node) continue;
+    // Carrocería holográfica (todo lo que no es rueda)
+    holoify(car, HOLO, state.holo, { skip: wheelMeshes, edgeAngle });
+
+    // Ruedas: las reales si se han encontrado; si no, una posición estimada
+    for (const pos of Object.keys(WHEELS)) {
+      const objs = wheelGroups[pos] || [];
       const mats = [];
-      holoify(node, STATUS_COLORS.pending, mats);
+      for (const o of objs) holoify(o, STATUS_COLORS.pending, mats, { edgeAngle: edgeAngle == null ? null : Math.max(edgeAngle, 35) });
+      const node = new THREE.Object3D();
+      if (objs.length) {
+        const b = new THREE.Box3();
+        objs.forEach((o) => b.expandByObject(o));
+        node.position.copy(b.getCenter(new THREE.Vector3()));
+      } else {
+        const sx = pos.endsWith("left") ? 1 : -1, sz = pos.startsWith("front") ? 1 : -1;
+        node.position.set(sx * state.width * 0.42, state.height * 0.2, sz * (state.zMax - state.zMin) * 0.32);
+      }
+      // Zona invisible para poder tocar la rueda aunque el modelo no la tenga separada
+      const hit = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
+      node.add(hit);
+      scene.add(node);
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(0.16, 0.2, 48),
         new THREE.MeshBasicMaterial({ color: STATUS_COLORS.pending, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
@@ -346,16 +409,67 @@ export function createCarViewer(container, options = {}) {
       scene.add(glow);
       state.wheels[pos] = { node, mats, ring, tag, glow, status: "pending" };
     }
-    // Las anillas, halos y etiquetas viven en la escena: guardarlas en el coche para limpiarlas juntas
-    car.userData.extras = Object.values(state.wheels).flatMap((w) => [w.ring, w.tag, w.glow]);
+    // Lo que vive en la escena (no dentro del coche) se guarda para limpiarlo junto con el coche
+    wrap.userData.extras = Object.values(state.wheels).flatMap((w) => [w.node, w.ring, w.tag, w.glow]);
 
-    scene.add(car);
-    state.car = car;
+    scene.add(wrap);
+    state.car = wrap;
     applyColor();
     applyWheels();
     applySizeLabel(state.sizeText);
     applyDamages();
     placeWheelExtras();
+    return true;
+  }
+
+  function meshesOf(o) {
+    const out = [];
+    o.traverse((m) => m.isMesh && out.push(m));
+    return out;
+  }
+
+  // Modelos Kenney: las ruedas tienen nombre fijo
+  function kenneyWheels(car) {
+    const out = {};
+    for (const [pos, nodeName] of Object.entries(WHEELS)) {
+      const n = car.getObjectByName(nodeName);
+      if (n) out[pos] = [n];
+    }
+    return out;
+  }
+
+  // Modelos reales: buscar piezas cuyo nombre parezca una rueda y repartirlas por cuadrante
+  const WHEEL_RE = /wheel|tire|tyre|rim\b|rims|rueda|llanta|neum|reifen|felge|roue|pneu|ruota/i;
+  const NOT_WHEEL_RE = /steer|volante|lenkrad|spare|repuesto|arch|well|cover|logo|badge/i;
+  function findWheelMeshes(car) {
+    const picked = [];
+    car.traverse((o) => {
+      if (!o.name || !WHEEL_RE.test(o.name) || NOT_WHEEL_RE.test(o.name)) return;
+      // Quedarse con el nodo más alto de cada rueda (no sus subpiezas)
+      let p = o.parent, nested = false;
+      while (p && p !== car) {
+        if (picked.includes(p)) nested = true;
+        p = p.parent;
+      }
+      if (!nested && meshesOf(o).length) picked.push(o);
+    });
+    const out = {};
+    const c = new THREE.Vector3();
+    for (const o of picked) {
+      const b = new THREE.Box3().setFromObject(o);
+      const sz = b.getSize(new THREE.Vector3());
+      // Una rueda no puede ocupar medio coche (eso sería la carrocería entera con un nombre raro)
+      if (sz.z > (state.zMax - state.zMin) * 0.45 || sz.x > state.width * 0.6) continue;
+      b.getCenter(c);
+      if (c.y > state.height * 0.6) continue;
+      const pos = `${c.z >= 0 ? "front" : "rear"}_${c.x >= 0 ? "left" : "right"}`;
+      (out[pos] = out[pos] || []).push(o);
+    }
+    return out;
+  }
+
+  function setBody(body) {
+    return setModel({ body, url: state.wantUrl, credit: state.creditText });
   }
 
   function placeWheelExtras() {
@@ -530,10 +644,12 @@ export function createCarViewer(container, options = {}) {
   }
   frame();
 
-  if (opts.body) setBody(opts.body);
+  setModel({ body: opts.body, url: opts.modelUrl, credit: opts.credit });
 
   return {
     setBody,
+    /** Modelo real del coche: { body, url, credit }. Sin url -> genérico por carrocería. */
+    setModel,
     setColor(hex) {
       state.color = hex || null;
       applyColor();

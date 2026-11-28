@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { createCarViewer } from "@shared/car3d.js";
+import { getApiUrl } from "../api";
 
 // Los modelos se copian a public/models al compilar (npm run sync-models)
 const MODEL_BASE = `${import.meta.env.BASE_URL}models/`;
@@ -10,6 +11,7 @@ const MODEL_BASE = `${import.meta.env.BASE_URL}models/`;
  */
 export default function Car3D({
   body = "hatchback-sports",
+  model3d = null, // modelo real del coche (Sketchfab): { url, credit }
   color = null,
   wheels = null,
   scanning = false,
@@ -32,13 +34,17 @@ export default function Car3D({
     viewer.current = createCarViewer(box.current, {
       modelBase: MODEL_BASE,
       body,
+      modelUrl: model3d?.url ? getApiUrl() + model3d.url : null,
+      credit: model3d?.credit,
       hud,
       onWheelClick: (pos) => click.current && click.current(pos),
     });
     return () => viewer.current.dispose();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => void viewer.current?.setBody(body), [body]);
+  const url = model3d?.url ? getApiUrl() + model3d.url : null;
+  const credit = model3d?.credit || null;
+  useEffect(() => void viewer.current?.setModel({ body, url, credit }), [body, url, credit]);
   useEffect(() => viewer.current?.setColor(color), [color]);
   const wheelsKey = JSON.stringify(wheels || {});
   useEffect(() => viewer.current?.setWheels(JSON.parse(wheelsKey)), [wheelsKey]);

@@ -60,6 +60,13 @@
   .v-head .plate { font-size: 1.6rem; background: #fff; border: 2px solid var(--fg); border-radius: 6px; padding: 2px 12px; }
   .v-head h2 { margin: 0; font-size: 1.2rem; }
   .v-head .spacer { flex: 1; }
+  .m3d { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 8px; font-size: .88rem; }
+  .cands { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 10px 0; }
+  .cand { flex-direction: column; align-items: stretch; text-align: left; gap: 3px; padding: 8px; font-weight: 500; }
+  .cand img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 6px; background: #eee; }
+  .cand small { color: var(--muted); font-size: .75rem; }
+  .cand.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .cand .gen { font-size: 2.4rem; text-align: center; padding: 14px 0; }
   .v3d { height: 300px; border-radius: 12px; overflow: hidden; margin-top: 16px; box-shadow: inset 0 0 0 1px rgba(90,209,255,.25); }
   .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 18px; }
   .form .wide { grid-column: 1 / -1; }
@@ -158,6 +165,7 @@ async function selectVehicle(plate) {
 }
 function discardOk() { toast("Guarda o descarta los cambios de la ficha antes de cambiar de vehículo"); return false; }
 
+let prevVehicle = null;
 const sig = v => v ? v.inspections.map(i => [i.id, i.headline, i.status, i.measured, i.has_video].join("|")).join(";") : "";
 
 async function loadVehicle(full) {
@@ -166,6 +174,9 @@ async function loadVehicle(full) {
   try { vehicle = await api("/api/vehicles/" + encodeURIComponent(selected)); }
   catch { vehicle = null; selected = null; renderDetail(); return; }
   const changed = before !== sig(vehicle);
+  const m3 = (x) => JSON.stringify(x && x.model3d && [x.model3d.status, x.model3d.uid]);
+  if (!full && m3(prevVehicle) !== m3(vehicle) && !dirty && mode === "view") { prevVehicle = vehicle; renderDetail(); return; }
+  prevVehicle = vehicle;
   if (changed) for (const id of open) delete inspCache[id];
   for (const id of open) if (!inspCache[id]) inspCache[id] = await api("/api/inspections/" + id);
   if (full) renderDetail();
@@ -214,6 +225,8 @@ function renderDetail() {
     </div>
     <div id="confirm-vehicle"></div>
     <div class="v3d" id="v3d"></div>
+    <div class="m3d" id="m3d">${model3dBar(v)}</div>
+    <div id="m3d-pick"></div>
     ${vehicleForm(v)}
     <h3>Inspecciones e informes <span class="muted">${v.inspections_count}</span></h3>
     <div id="inspections"></div>`;
@@ -221,6 +234,55 @@ function renderDetail() {
   $("del-vehicle").onclick = () => { confirming = "vehicle"; renderConfirmVehicle(); };
   renderInspections();
   draw3d(v);
+  bindModel3d(v);
+}
+
+// ---- Modelo 3D real (Sketchfab): estado actual y selector de candidatos
+const BODY_NAMES = { "hatchback-sports": "compacto", sedan: "berlina", "sedan-sports": "berlina", suv: "SUV", "suv-luxury": "SUV", van: "furgoneta" };
+function model3dBar(v) {
+  const m = v.model3d;
+  let text;
+  if (m && m.status === "ready") text = `<b>Modelo real:</b> «${esc(m.name)}» · ${esc(m.author)} · ${esc(m.license)}${m.auto ? ' <span class="muted">(elegido automáticamente)</span>' : ""}`;
+  else if (m && m.status === "downloading") text = `<b>Descargando modelo real…</b> «${esc(m.name)}»`;
+  else if (m && m.status === "error") text = `<b>No se pudo descargar el modelo:</b> ${esc(m.error || "")}`;
+  else text = `<b>Modelo genérico</b> (${BODY_NAMES[v.body_type] || "compacto"})`;
+  return `<span>${text}</span><button id="m3d-change">${m && m.status === "ready" ? "Cambiar modelo 3D" : "Buscar modelo real"}</button>`;
+}
+function bindModel3d(v) {
+  const btn = $("m3d-change");
+  if (btn) btn.onclick = () => showCandidates(v);
+}
+async function showCandidates(v) {
+  const box = $("m3d-pick");
+  box.innerHTML = '<p class="muted">Buscando en Sketchfab…</p>';
+  let list;
+  try { list = await api(`/api/vehicles/${encodeURIComponent(v.plate)}/model3d/candidates`); }
+  catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const current = v.model3d && v.model3d.uid;
+  box.innerHTML = `
+    <p class="muted">¿Cuál es el coche? Modelos de Sketchfab con licencia libre (se cita al autor).</p>
+    <div class="cands">
+      ${list.map((c) => `
+        <button class="cand ${c.uid === current ? "sel" : ""}" data-uid="${c.uid}">
+          <img src="${esc(c.thumbnail || "")}" alt="" loading="lazy">
+          <b>${esc(c.name)}</b>
+          <small>${esc(c.author)} · ${esc(c.license)}</small>
+          <small>${Number(c.faces).toLocaleString("es-ES")} caras · ${c.size_mb} MB</small>
+        </button>`).join("") || '<p class="muted">No hay modelos adecuados para este coche.</p>'}
+      <button class="cand generic" data-uid="">
+        <span class="gen">🚗</span><b>Usar modelo genérico</b><small>${BODY_NAMES[v.body_type] || "compacto"}</small>
+      </button>
+    </div>
+    <button id="m3d-close">Cerrar</button>`;
+  $("m3d-close").onclick = () => (box.innerHTML = "");
+  box.querySelectorAll(".cand").forEach((b) => (b.onclick = async () => {
+    try {
+      await api(`/api/vehicles/${encodeURIComponent(v.plate)}/model3d`, { method: "POST", body: JSON.stringify({ uid: b.dataset.uid || null }) });
+      toast(b.dataset.uid ? "Descargando el modelo…" : "Modelo genérico");
+      box.innerHTML = "";
+      await loadVehicle(true);
+    } catch (e) { toast("No se ha podido cambiar: " + e.message); }
+  }));
 }
 
 // Coche 3D de la ficha: carrocería y color del vehículo + estado de su última inspección
@@ -231,8 +293,9 @@ async function draw3d(v) {
   if (!box) return;
   if (!window.car3d) await new Promise((ok) => window.addEventListener("car3d-ready", ok, { once: true }));
   if (!document.body.contains(box)) return; // se cambió de vehículo mientras cargaba
+  const m = v.model3d && v.model3d.status === "ready" ? v.model3d : null;
   viewer3d = window.car3d.createCarViewer(box, {
-    body: v.body_type, color: v.color_hex,
+    body: v.body_type, color: v.color_hex, modelUrl: m && m.url, credit: m && m.credit,
     hud: v.last_inspection ? `${v.plate} · último estado` : `${v.plate} · sin inspecciones`,
   });
   if (v.last_inspection) {

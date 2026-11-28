@@ -30,6 +30,7 @@ from n1_parser import parse_tyre_code, tread_status
 from n4_report import build_report
 from vehicle_lookup import PlateNotFound, available_provider, lookup_plate
 from vehicle_style import body_type, color_hex
+import sketchfab
 
 BASE = Path(__file__).parent
 DATA = BASE / "data"
@@ -65,10 +66,11 @@ with db() as c:
         " notes TEXT, created_at TEXT)"
     )
     existing = {r["name"] for r in c.execute("PRAGMA table_info(vehicles)")}
-    for col in ("year", "fuel", "color", "vin", "engine", "env_label"):
+    for col in ("year", "fuel", "color", "vin", "engine", "env_label", "model3d"):
         if col not in existing:
             c.execute(f"ALTER TABLE vehicles ADD COLUMN {col} TEXT")
     c.execute("CREATE TABLE IF NOT EXISTS plate_lookups (plate TEXT PRIMARY KEY, data TEXT, created_at TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS model3d_searches (query TEXT PRIMARY KEY, data TEXT, created_at TEXT)")
     # Inspecciones antiguas: normalizar matrícula y crear su vehículo si no existe
     for row in c.execute("SELECT id, plate, created_at FROM inspections").fetchall():
         p = norm_plate(row["plate"])
@@ -112,7 +114,7 @@ class NewInspection(BaseModel):
 
 
 @app.post("/api/inspections")
-def create_inspection(body: NewInspection):
+def create_inspection(body: NewInspection, background: BackgroundTasks):
     plate = norm_plate(body.plate)
     if not plate:
         raise HTTPException(400, "Falta la matrícula")
@@ -126,6 +128,7 @@ def create_inspection(body: NewInspection):
         ext = cached_lookup(plate, allow_remote=True)[0] or {}
         insert_vehicle({"plate": plate, "customer": body.customer,
                         **{k: ext.get(k) for k in ("brand", "model", "year", "fuel", "engine", "env_label", "color", "vin")}})
+        background.add_task(model3d_auto_job, plate)
     with db() as c:
         c.execute("INSERT INTO inspections VALUES (?, ?, ?, ?, ?)",
                   (insp_id, plate, now, "in_progress", json.dumps(data)))
@@ -226,6 +229,7 @@ def vehicle_dict(row, with_inspections: bool = False) -> dict:
     v = {k: row[k] for k in ("plate", "created_at", *VEHICLE_FIELDS)}
     v["body_type"] = body_type(v.get("brand"), v.get("model"))  # para el modelo 3D
     v["color_hex"] = color_hex(v.get("color"))
+    v["model3d"] = model3d_public(row["model3d"])
     with db() as c:
         ids = [r["id"] for r in c.execute(
             "SELECT id FROM inspections WHERE plate = ? ORDER BY created_at DESC", (v["plate"],))]
@@ -281,7 +285,7 @@ def get_vehicle(plate: str):
 
 
 @app.post("/api/vehicles")
-def create_vehicle(body: VehicleIn):
+def create_vehicle(body: VehicleIn, background: BackgroundTasks):
     plate = norm_plate(body.plate or "")
     if not plate:
         raise HTTPException(400, "Falta la matrícula")
@@ -289,16 +293,23 @@ def create_vehicle(body: VehicleIn):
         if c.execute("SELECT 1 FROM vehicles WHERE plate = ?", (plate,)).fetchone():
             raise HTTPException(409, f"Ya existe un vehículo con la matrícula {plate}")
     insert_vehicle({"plate": plate, **{k: getattr(body, k) for k in VEHICLE_FIELDS}})
+    background.add_task(model3d_auto_job, plate)
     return get_vehicle(plate)
 
 
 @app.put("/api/vehicles/{plate}")
-def update_vehicle(plate: str, body: VehicleIn):
+def update_vehicle(plate: str, body: VehicleIn, background: BackgroundTasks):
     row = get_vehicle_row(plate)
     values = [getattr(body, k) for k in VEHICLE_FIELDS]
     with db() as c:
         c.execute(f"UPDATE vehicles SET {', '.join(k + ' = ?' for k in VEHICLE_FIELDS)} WHERE plate = ?",
                   (*values, row["plate"]))
+    # Si cambia el coche (marca/modelo) y el modelo 3D se eligió solo, buscar otro
+    if (row["brand"], row["model"]) != (body.brand, body.model):
+        old = json.loads(row["model3d"]) if row["model3d"] else {}
+        if not old or old.get("auto"):
+            _set_model3d(row["plate"], None)
+            background.add_task(model3d_auto_job, row["plate"])
     return get_vehicle(row["plate"])
 
 
@@ -515,6 +526,103 @@ def delete_size(inspection_id: str, axle: str):
     return insp
 
 
+# ---------- Modelo 3D real del coche (Sketchfab) ----------
+# vehicles.model3d = JSON {"uid", "name", "author", "license", "viewer_url", "status": "downloading"|"ready"|"error", "auto": bool}
+MODELS3D = DATA / "models3d"
+MODELS3D.mkdir(parents=True, exist_ok=True)
+
+
+def model3d_public(raw) -> Optional[dict]:
+    """Lo que necesitan la app y la web: URL del GLB y créditos (solo si ya está descargado)."""
+    if not raw:
+        return None
+    m = json.loads(raw)
+    if m.get("status") != "ready":
+        return {"status": m.get("status"), "name": m.get("name"), "error": m.get("error")}
+    credit = f"Modelo 3D: «{m.get('name')}» por {m.get('author')} · {m.get('license')} (Sketchfab)"
+    return {**{k: m.get(k) for k in ("uid", "name", "author", "license", "viewer_url", "auto")},
+            "status": "ready", "url": f"/models3d/{m['uid']}.glb", "credit": credit}
+
+
+def _set_model3d(plate: str, data: Optional[dict]) -> None:
+    with db() as c:
+        c.execute("UPDATE vehicles SET model3d = ? WHERE plate = ?",
+                  (json.dumps(data, ensure_ascii=False) if data else None, plate))
+
+
+def model3d_candidates(brand: str, model: str, year) -> list:
+    """Candidatos de Sketchfab (en caché: cada búsqueda se hace una sola vez)."""
+    year_i = int(year) if str(year or "").isdigit() else None
+    key = f"{(brand or '').lower()}|{(model or '').lower()}|{year_i or ''}"
+    with db() as c:
+        row = c.execute("SELECT data FROM model3d_searches WHERE query = ?", (key,)).fetchone()
+    if row:
+        return json.loads(row["data"])
+    found = sketchfab.search_candidates(brand, model, year_i)
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO model3d_searches VALUES (?, ?, ?)",
+                  (key, json.dumps(found, ensure_ascii=False), datetime.now().isoformat(timespec="seconds")))
+    return found
+
+
+def model3d_download_job(plate: str, cand: dict, auto: bool) -> None:
+    try:
+        sketchfab.download(cand["uid"], MODELS3D)
+        _set_model3d(plate, {**cand, "status": "ready", "auto": auto})
+    except Exception as e:
+        _set_model3d(plate, {**cand, "status": "error", "error": str(e), "auto": auto})
+
+
+AUTO_MIN_SCORE = 6  # solo se elige solo si el nombre coincide con marca y modelo
+
+
+def model3d_auto_job(plate: str) -> None:
+    """Al dar de alta un vehículo: buscar su modelo real y, si hay uno claro, descargarlo."""
+    if not sketchfab.configured():
+        return
+    with db() as c:
+        row = c.execute("SELECT brand, model, year, model3d FROM vehicles WHERE plate = ?", (plate,)).fetchone()
+    if not row or row["model3d"] or not row["brand"] or not row["model"]:
+        return
+    try:
+        cands = model3d_candidates(row["brand"], row["model"], row["year"])
+    except sketchfab.SketchfabError:
+        return
+    if cands and cands[0]["score"] >= AUTO_MIN_SCORE:
+        _set_model3d(plate, {**cands[0], "status": "downloading", "auto": True})
+        model3d_download_job(plate, cands[0], auto=True)
+
+
+@app.get("/api/vehicles/{plate}/model3d/candidates")
+def get_model3d_candidates(plate: str):
+    row = get_vehicle_row(plate)
+    if not row["brand"] or not row["model"]:
+        raise HTTPException(400, "Rellena primero la marca y el modelo del vehículo")
+    try:
+        return model3d_candidates(row["brand"], row["model"], row["year"])
+    except sketchfab.SketchfabError as e:
+        raise HTTPException(502, str(e))
+
+
+class Model3DChoice(BaseModel):
+    uid: Optional[str] = None  # None = volver al modelo genérico
+
+
+@app.post("/api/vehicles/{plate}/model3d")
+def choose_model3d(plate: str, body: Model3DChoice, background: BackgroundTasks):
+    row = get_vehicle_row(plate)
+    if not body.uid:
+        _set_model3d(row["plate"], {"status": "generic"})  # elegido a mano: no volver a buscar solo
+        return get_vehicle(row["plate"])
+    cands = model3d_candidates(row["brand"], row["model"], row["year"]) if row["brand"] else []
+    cand = next((c for c in cands if c["uid"] == body.uid), None)
+    if not cand:
+        raise HTTPException(404, "Ese modelo no está entre los candidatos de este vehículo")
+    _set_model3d(row["plate"], {**cand, "status": "downloading", "auto": False})
+    background.add_task(model3d_download_job, row["plate"], cand, False)
+    return get_vehicle(row["plate"])
+
+
 @app.get("/api/status")
 def status():
     """Qué servicios externos están configurados."""
@@ -559,6 +667,7 @@ def get_report(inspection_id: str, request: Request):
     report["vehicle"] = {
         "brand": v.get("brand"), "model": v.get("model"), "year": v.get("year"),
         "body_type": body_type(v.get("brand"), v.get("model")), "color_hex": color_hex(v.get("color")),
+        "model3d": model3d_public(v.get("model3d")),
     }
     return report
 
@@ -584,6 +693,7 @@ app.mount("/admin", StaticFiles(directory=BASE.parent / "admin", html=True), nam
 app.mount("/report", StaticFiles(directory=BASE.parent / "report", html=True), name="report")
 # Visor 3D compartido (shared/car3d.js + modelos) y three.js para la web y el informe
 app.mount("/shared", StaticFiles(directory=BASE.parent / "shared"), name="shared")
+app.mount("/models3d", StaticFiles(directory=MODELS3D), name="models3d")
 THREE_DIR = BASE.parent / "mobile" / "node_modules" / "three"
 if THREE_DIR.exists():
     app.mount("/vendor/three", StaticFiles(directory=THREE_DIR), name="three")

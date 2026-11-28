@@ -147,6 +147,7 @@ export default function App() {
         {car && (
           <Car3D
             body={vehicle?.body_type}
+            model3d={vehicle?.model3d}
             color={vehicle?.color_hex}
             wheels={car.wheels}
             scanning={car.scanning}
@@ -470,6 +471,7 @@ function Vehicle({ plate, onOpen, onStart, onBack }) {
     <div className="stack">
       <Car3D
         body={v.body_type}
+        model3d={v.model3d}
         color={v.color_hex}
         wheels={wheelsFromReport(lastReport)}
         sizeLabel={sizeFromReport(lastReport)}
@@ -551,6 +553,7 @@ function InspectionView({ id, onContinue, onBack, onHome }) {
       </div>
       <Car3D
         body={report.vehicle?.body_type}
+        model3d={report.vehicle?.model3d}
         color={report.vehicle?.color_hex}
         wheels={wheelsFromReport(report)}
         sizeLabel={sizeFromReport(report)}

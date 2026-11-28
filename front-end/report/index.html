@@ -12,7 +12,8 @@
   // Coche 3D holográfico (shared/car3d.js). main() lo pinta cuando el informe ha cargado.
   import { createCarViewer, sizeFromReport, wheelsFromReport } from "/shared/car3d.js";
   window.renderCar3D = (el, r) => {
-    const car = createCarViewer(el, { body: r.vehicle && r.vehicle.body_type, color: r.vehicle && r.vehicle.color_hex, hud: "Rodi Vision · " + r.plate });
+    const v = r.vehicle || {}, m = v.model3d && v.model3d.status === "ready" ? v.model3d : null;
+    const car = createCarViewer(el, { body: v.body_type, modelUrl: m && m.url, credit: m && m.credit, color: v.color_hex, hud: "Rodi Vision · " + r.plate });
     car.setWheels(wheelsFromReport(r));
     car.setSizeLabel(sizeFromReport(r));
     return car;
