@@ -440,20 +440,9 @@ function NewInspection({ onStart }) {
           <b>{scanning ? "Leyendo matrícula…" : "Escanear matrícula"}</b>
           <small>Haz una foto a la placa del coche</small>
         </span>
-        <input
-          id="plate-photo"
-          type="file"
-          accept="image/*"
-          capture="environment"
-          hidden
-          disabled={scanning}
-          onChange={(e) => {
-            const f = e.target.files[0];
-            e.target.value = "";
-            if (f) scan(f);
-          }}
-        />
+        <FileInput id="plate-photo" disabled={scanning} onFile={scan} />
       </label>
+      {!scanning && <GalleryButton id="plate-gallery" onFile={scan}>🖼 Elegir una foto de la matrícula</GalleryButton>}
 
       <div className="or">o escríbela</div>
       <input
@@ -738,6 +727,34 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
 
 // ---------------------------------------------------------------- fotos
 
+// Selector de archivo oculto. camera=true abre directamente la cámara; false deja elegir de la galería.
+function FileInput({ id, accept = "image/*", camera = true, disabled, onFile }) {
+  return (
+    <input
+      id={id}
+      type="file"
+      accept={accept}
+      capture={camera ? "environment" : undefined}
+      hidden
+      disabled={disabled}
+      onChange={(e) => {
+        const f = e.target.files[0];
+        e.target.value = "";
+        if (f) onFile(f);
+      }}
+    />
+  );
+}
+
+function GalleryButton({ id, accept = "image/*", disabled, onFile, children = "🖼 Subir de la galería" }) {
+  return (
+    <label className={`gallery-btn ${disabled ? "disabled" : ""}`} htmlFor={id}>
+      {children}
+      <FileInput id={id} accept={accept} camera={false} disabled={disabled} onFile={onFile} />
+    </label>
+  );
+}
+
 function PhotoSlot({ id, label, hint, url, busy, busyText = "Leyendo con IA…", next = false, failed = false, onRetry, onFile }) {
   return (
     <div className="slot" id={`${id}-slot`}>
@@ -745,25 +762,14 @@ function PhotoSlot({ id, label, hint, url, busy, busyText = "Leyendo con IA…",
         {url ? <img src={getApiUrl() + url} alt={label} /> : <span className="photo-icon">📷</span>}
         <span className="photo-text">
           <b>{label}</b>
-          <small>{busy ? busyText : failed ? "No se ha enviado" : url ? "Toca para repetir" : hint}</small>
+          <small>{busy ? busyText : failed ? "No se ha enviado" : url ? "Toca para repetir la foto" : hint}</small>
         </span>
         {next && !busy && !url && <span className="badge">SIGUIENTE</span>}
         {url && !busy && <span className="ok-mark">✓</span>}
         {busy && <span className="spinner" />}
-        <input
-          id={id}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          hidden
-          disabled={busy}
-          onChange={(e) => {
-            const f = e.target.files[0];
-            e.target.value = "";
-            if (f) onFile(f);
-          }}
-        />
+        <FileInput id={id} disabled={busy} onFile={onFile} />
       </label>
+      {!busy && <GalleryButton id={`${id}-gallery`} onFile={onFile} />}
       {failed && (
         <button className="btn retry" onClick={onRetry}>
           ↻ Reintentar envío
@@ -1010,19 +1016,28 @@ function Video({ inspection, onDone }) {
           <small>{video ? `${(video.size / 1e6).toFixed(0)} MB · toca para repetir` : "Abre la cámara de vídeo"}</small>
         </span>
         {video && <span className="ok-mark">✓</span>}
-        <input
+        <FileInput
           id="video"
-          type="file"
           accept="video/*"
-          capture="environment"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files[0] || null;
+          disabled={busy}
+          onFile={(f) => {
             setVideo(f);
-            if (f) buzz("ok");
+            buzz("ok");
           }}
         />
       </label>
+      {!busy && (
+        <GalleryButton
+          id="video-gallery"
+          accept="video/*"
+          onFile={(f) => {
+            setVideo(f);
+            buzz("ok");
+          }}
+        >
+          🖼 Subir un vídeo de la galería
+        </GalleryButton>
+      )}
       {error && <p className="error">{error}</p>}
       <ActionBar>
         <button className="btn primary" onClick={send} disabled={busy}>
