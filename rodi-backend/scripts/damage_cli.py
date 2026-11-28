@@ -20,6 +20,7 @@ p.add_argument("videos", nargs="+")
 p.add_argument("--detector", default=None, help="mock | claude (por defecto RODI_DETECTOR)")
 p.add_argument("--confianza-min", type=float, default=0.5)
 p.add_argument("--fps", type=float, default=6.0)
+p.add_argument("--matricula", default="", help="matrícula del coche (carpeta de salida)")
 p.add_argument("-o", "--output", default=None)
 a = p.parse_args()
 
@@ -30,7 +31,7 @@ fichas = []
 for v in a.videos:
     t0 = time.time()
     fichas.append(analizar_video(v, det, salida_dir="salida", confianza_min=a.confianza_min,
-                                 fps_muestreo=a.fps).model_dump())
+                                 fps_muestreo=a.fps, matricula=a.matricula).model_dump())
     print(f"⏱  {Path(v).name}: {time.time() - t0:.1f} s", file=sys.stderr)
 texto = json.dumps(fichas if len(fichas) > 1 else fichas[0], ensure_ascii=False, indent=2)
 if a.output:

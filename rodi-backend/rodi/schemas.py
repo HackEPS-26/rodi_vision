@@ -54,7 +54,32 @@ class DanoFrame(BaseModel):
 
 class FrameAnalisis(BaseModel):
     vista: Zona = "desconocida"
+    matricula: Optional[str] = None           # leída en este fotograma, si se ve
     danos: list[DanoFrame] = []
+
+
+class Verificacion(BaseModel):
+    """Segunda opinión del LLM sobre un daño candidato."""
+    probabilidad: float = 0.5                 # de que sea un daño real
+    motivo: str = ""                          # qué ve el verificador en la zona
+
+    @field_validator("probabilidad", mode="before")
+    @classmethod
+    def _conf(cls, v):
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return 0.5
+        return min(1.0, max(0.0, v / 100 if v > 1 else v))
+
+
+class Posicion(BaseModel):
+    """Dónde pintar el daño sobre un coche genérico visto desde arriba (ver rodi/posicion.py).
+    x: 0 trasera -> 1 morro · y: 0 lado izquierdo -> 1 lado derecho · z: 0 suelo -> 1 techo"""
+    x: float
+    y: float
+    z: float
+    lado: Literal["izquierdo", "derecho", "centro"]
 
 
 class Dano(BaseModel):
@@ -66,13 +91,24 @@ class Dano(BaseModel):
     instante_s: float
     confianza: float
     apariciones: int                          # en cuántos fotogramas se vio
-    foto: Optional[str] = None                # ruta del recorte
+    foto: Optional[str] = None                # fotograma completo con el daño rodeado
+    foto_detalle: Optional[str] = None        # zoom del daño (apoyo)
+    posicion: Optional[Posicion] = None       # para el diagrama 2D / 3D
+    # "confirmado": el verificador lo ve claro · "revisar": dudoso, que lo confirme el recepcionista
+    estado: Literal["confirmado", "revisar"] = "confirmado"
+    probabilidad: Optional[float] = None      # según el verificador (None si no se verificó)
+    nota: str = ""                            # qué ve el verificador en la zona
 
 
 class FichaEntrada(BaseModel):
+    matricula: str = "SIN_MATRICULA"
+    matricula_origen: Literal["video", "manual", "ninguna"] = "ninguna"
+    matricula_lecturas: int = 0               # fotogramas que leyeron esa matrícula
+    fecha: str = ""                           # AAAAMMDD-HHMMSS del análisis
     video: str
     duracion_s: float
     frames_analizados: int
     zonas_cubiertas: list[Zona]
     zonas_sin_cobertura: list[Zona]
     danos: list[Dano]
+    diagrama: Optional[str] = None            # SVG del coche con los daños numerados
