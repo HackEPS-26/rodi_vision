@@ -215,7 +215,8 @@ function route() {
   }
   if (h.startsWith("v=")) openVehicle(decodeURIComponent(h.slice(2)));
   else if (h === "nuevo") { mode = "new"; selected = null; renderList(); renderNew(); }
-  else { mode = h === "vehiculos" ? "list" : "panel"; selected = null; renderList(); renderPanel(); }
+  else if (h === "vehiculos") { mode = "list"; selected = null; renderList(); renderVehicles(); }
+  else { mode = "panel"; selected = null; renderList(); renderPanel(); }
   $("nav-panel").classList.toggle("on", mode === "panel");
   $("nav-veh").classList.toggle("on", mode !== "panel");
 }
@@ -257,8 +258,9 @@ $("filters").querySelectorAll("button").forEach((b) => (b.onclick = () => {
   filter = b.dataset.f;
   $("filters").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
   renderList();
+  if (mode === "list") renderVehicles();
 }));
-let searchT; $("search").oninput = () => { clearTimeout(searchT); searchT = setTimeout(loadVehicles, 200); };
+let searchT; $("search").oninput = () => { clearTimeout(searchT); searchT = setTimeout(async () => { await loadVehicles(); if (mode === "list") renderVehicles(); }, 200); };
 $("add").onclick = () => (location.hash = "nuevo");
 
 // ------------------------------------------------------------------ panel
@@ -267,7 +269,7 @@ async function renderPanel() {
   disposeViewer();
   let d;
   try { d = await api("/api/dashboard"); } catch (e) { $("view").innerHTML = `<div class="card pad err">${esc(e.message)}</div>`; return; }
-  if (mode !== "panel" && mode !== "list") return;
+  if (mode !== "panel") return;
   const c = d.counts;
   const row = (i) => `<div class="row" data-plate="${esc(i.plate)}">
       <span class="dot ${st(i.report_status)}"></span>${plate(i.plate)}
@@ -297,6 +299,52 @@ async function renderPanel() {
       </table></div>
     </section>`;
   $("view").querySelectorAll("[data-plate]").forEach((el) => (el.onclick = () => (location.hash = "v=" + encodeURIComponent(el.dataset.plate))));
+}
+
+// ------------------------------------------------------------------ todos los vehículos (#vehiculos)
+let sortKey = "date", sortDir = -1;
+const SORTS = {
+  plate: (v) => v.plate,
+  name: (v) => vname(v).toLowerCase(),
+  customer: (v) => (v.customer || "").toLowerCase(),
+  date: (v) => (v.last_inspection ? v.last_inspection.created_at : ""),
+  status: (v) => ({ illegal: 0, change: 1, plan: 2, ok: 3 }[v.last_inspection && v.last_inspection.report_status] ?? 4),
+  count: (v) => v.inspections_count,
+};
+function renderVehicles() {
+  disposeViewer();
+  const list = vehicles.filter(matches).sort((a, b) => {
+    const x = SORTS[sortKey](a), y = SORTS[sortKey](b);
+    return (x < y ? -1 : x > y ? 1 : 0) * sortDir;
+  });
+  const th = (k, label) => `<th><button class="ghost sort" data-k="${k}" style="padding:0;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit">${label}${sortKey === k ? (sortDir > 0 ? " ▲" : " ▼") : ""}</button></th>`;
+  const m3 = (v) => (v.model3d && v.model3d.status === "ready" ? "Real" : v.model3d && ["searching", "downloading"].includes(v.model3d.status) ? "Buscando…" : "Genérico");
+  $("view").innerHTML = `
+    <section class="card pad">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <h1>Vehículos <span class="muted" style="font-weight:500;font-size:1rem">· ${list.length} de ${vehicles.length}</span></h1>
+        <span class="muted">Usa el buscador y los filtros de la izquierda</span>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr>${th("plate", "Matrícula")}${th("name", "Vehículo")}${th("customer", "Cliente")}${th("status", "Estado")}${th("date", "Última inspección")}${th("count", "Insp.")}<th class="col-res">Modelo 3D</th></tr></thead>
+        <tbody>${list.map((v) => {
+          const li = v.last_inspection;
+          return `<tr class="click" data-plate="${esc(v.plate)}">
+            <td class="nw">${plate(v.plate)}</td>
+            <td><b>${esc(vname(v) || "Sin marca/modelo")}</b>${v.year ? ` <span class="muted">· ${esc(v.year)}</span>` : ""}<div class="muted" style="font-size:.8rem">${esc([v.fuel, v.engine].filter(Boolean).join(" · "))}</div></td>
+            <td>${esc(v.customer || "—")}${v.phone ? `<div class="muted" style="font-size:.8rem">${esc(v.phone)}</div>` : ""}</td>
+            <td class="nw"><span class="pill ${st(li && li.report_status)}">${esc(statusLabel(li))}</span>${li && li.status !== "completed" ? ' <span class="tag">En curso</span>' : ""}</td>
+            <td class="nw">${li ? fdate(li.created_at) : "—"}</td>
+            <td>${v.inspections_count}</td>
+            <td class="col-res muted">${m3(v)}</td></tr>`;
+        }).join("") || '<tr><td colspan="7" class="empty">Ningún vehículo coincide con la búsqueda o el filtro.</td></tr>'}</tbody>
+      </table></div>
+    </section>`;
+  $("view").querySelectorAll("tr[data-plate]").forEach((tr) => (tr.onclick = () => (location.hash = "v=" + encodeURIComponent(tr.dataset.plate))));
+  $("view").querySelectorAll(".sort").forEach((b) => (b.onclick = () => {
+    if (sortKey === b.dataset.k) sortDir = -sortDir; else { sortKey = b.dataset.k; sortDir = b.dataset.k === "date" ? -1 : 1; }
+    renderVehicles();
+  }));
 }
 
 // ------------------------------------------------------------------ formulario del vehículo
@@ -376,9 +424,14 @@ async function refreshVehicle() {
 
 function model3dLine(v) {
   const m = v.model3d;
-  if (m && m.status === "ready") return `Modelo 3D real: «${esc(m.name)}» · ${esc(m.author)} · ${esc(m.license)}`;
+  if (m && m.status === "ready") {
+    const score = m.match_score != null ? ` · <b>${m.match_score}/10</b>` : "";
+    const approx = m.approximate ? `<br><span style="color:var(--change)">⚠ Aproximado: ${esc(m.match_reason || "no es la versión exacta")}</span>` : "";
+    return `Modelo 3D real: «${esc(m.name)}» · ${esc(m.author)} · ${esc(m.license)}${score}${approx}`;
+  }
   if (m && (m.status === "downloading" || m.status === "searching")) return "Buscando el modelo 3D real…";
   if (m && m.status === "error") return `No se pudo descargar el modelo 3D (${esc(m.error || "")})`;
+  if (m && m.status === "none") return `Modelo 3D genérico (${BODY_NAMES[v.body_type] || "compacto"}): no hay ningún modelo descargable parecido`;
   return `Modelo 3D genérico (${BODY_NAMES[v.body_type] || "compacto"})`;
 }
 
@@ -457,17 +510,21 @@ async function draw3d(v) {
 
 async function showCandidates(v) {
   const box = $("m3d-pick");
-  box.innerHTML = '<section class="card pad" style="margin-top:16px"><p class="muted" style="margin:0">Buscando en Sketchfab…</p></section>';
-  let list;
-  try { list = await api(`/api/vehicles/${encodeURIComponent(v.plate)}/model3d/candidates`); }
+  box.innerHTML = '<section class="card pad" style="margin-top:16px"><p class="muted" style="margin:0">Analizando el coche y buscando en Sketchfab… (la primera vez tarda unos segundos)</p></section>';
+  let list, profile;
+  try { ({ candidates: list, profile } = await api(`/api/vehicles/${encodeURIComponent(v.plate)}/model3d/candidates`)); }
   catch (e) { box.innerHTML = `<section class="card pad err" style="margin-top:16px">${esc(e.message)}</section>`; return; }
   const current = v.model3d && v.model3d.uid;
   box.innerHTML = `<section class="card pad" style="margin-top:16px">
     <h2>¿Cuál es el coche? <span class="count">${list.length}</span></h2>
-    <p class="muted" style="margin:0">Modelos de Sketchfab con licencia libre. Se optimizan al descargarlos y se cita al autor.</p>
+    ${profile ? `<p style="margin:0 0 4px"><b>Buscamos:</b> ${esc(profile.summary)}${profile.years ? ` · ${esc(profile.years)}` : ""}${profile.confident === false ? ' <span class="muted">(año en cambio de generación)</span>' : ""}</p>` : ""}
+    <p class="muted" style="margin:0">Ordenados por parecido: la IA compara la imagen de cada modelo con el coche. Modelos de Sketchfab con licencia libre; se optimizan al descargarlos y se cita al autor.</p>
     <div class="cands">
       ${list.map((c) => `<button class="cand ${c.uid === current ? "sel" : ""}" data-uid="${c.uid}">
-          <img src="${esc(c.thumbnail || "")}" alt="" loading="lazy"><b>${esc(c.name)}</b>
+          <img src="${esc(c.thumbnail || "")}" alt="" loading="lazy">
+          ${c.match_score != null ? `<span class="pill ${c.match_score >= 7 ? "st-ok" : c.match_score >= 5 ? "st-plan" : "st-illegal"}" style="align-self:flex-start">Parecido ${c.match_score}/10</span>` : ""}
+          <b>${esc(c.name)}</b>
+          ${c.match_reason ? `<small style="color:var(--ink)">${esc(c.match_reason)}</small>` : ""}
           <small>${esc(c.author)} · ${esc(c.license)}</small>
           <small>${Number(c.views || 0).toLocaleString("es-ES")} vistas · ${c.likes || 0} likes · ${c.size_mb} MB</small></button>`).join("")}
       <button class="cand" data-uid=""><span class="gen">🚗</span><b>Usar modelo genérico</b><small>${BODY_NAMES[v.body_type] || "compacto"}</small></button>
@@ -552,6 +609,7 @@ loadVehicles().then(route);
 setInterval(async () => {
   await loadVehicles();
   if (mode === "panel") renderPanel();
+  else if (mode === "list") renderVehicles();
   else if (mode === "vehicle" && !confirming) {
     // Recargar las inspecciones abiertas (p. ej. una lectura de la IA que termina)
     for (const id of open) { try { [inspCache[id], reportCache[id]] = await Promise.all([api("/api/inspections/" + id), api(`/api/inspections/${id}/report`)]); } catch {} }

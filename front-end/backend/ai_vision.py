@@ -94,14 +94,20 @@ def _generate(body: dict) -> dict:
     raise VisionError(f"{last} (probados: {', '.join(_models())})")
 
 
-def _ask(prompt: str, image: Path, schema: dict, temperature: float = 0.1) -> dict:
+def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1) -> dict:
+    """Pregunta a Gemini con 0..n imágenes (bytes JPEG/PNG o rutas) y respuesta JSON con esquema."""
     if not configured():
         raise VisionError("Falta GEMINI_API_KEY en backend/.env")
+    parts = []
+    for img in images:
+        if isinstance(img, (str, Path)):
+            data = _image_b64(Path(img))
+        else:
+            data = base64.b64encode(img).decode()
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": data}})
+    parts.append({"text": prompt})
     body = {
-        "contents": [{"parts": [
-            {"inline_data": {"mime_type": "image/jpeg", "data": _image_b64(image)}},
-            {"text": prompt},
-        ]}],
+        "contents": [{"parts": parts}],
         "generationConfig": {
             "temperature": temperature,
             "responseMimeType": "application/json",
@@ -114,6 +120,10 @@ def _ask(prompt: str, image: Path, schema: dict, temperature: float = 0.1) -> di
         return json.loads(text)
     except (KeyError, IndexError, json.JSONDecodeError):
         raise VisionError("Gemini no ha devuelto una respuesta válida") from None
+
+
+def _ask(prompt: str, image: Path, schema: dict, temperature: float = 0.1) -> dict:
+    return ask_json(prompt, [image], schema, temperature)
 
 
 # ---------------- N2: leer el flanco ----------------
