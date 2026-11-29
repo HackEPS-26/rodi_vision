@@ -55,6 +55,47 @@ Mismo sobre que el N1/N2 (`schema`, `version`, `id`, `level`, `source`, `result`
 
 **Error medido (8 ruedas propias, pie de rey, respuestas de la IA a ciegas): 1,79 mm de media.** La foto hecha con el protocolo de la app (de frente, cerca, con moneda) acierta; las hechas desde el suelo con la banda en perspectiva fallan mucho. Banco de pruebas: `python3 eval_n3.py` (`data/n3_eval/verdad.csv`).
 
+### Día de la corrección (la ejecutamos nosotros)
+
+Todo en un comando, con `backend/corregir.sh`:
+
+**1. Preparar los datos** que dé Rodi en una carpeta (los niveles que falten se saltan):
+```
+datos_rodi/
+├── n1.txt (o n1.csv / n1.json)   texto transcrito del flanco, un código por línea
+├── n2/                           fotos del flanco (.jpg, .png, .heic…)
+└── n3/                           fotos de la banda
+    ├── foto_suelta.jpg           → un neumático
+    └── neumatico_07/             → un neumático con 1-3 fotos
+        ├── a.jpg
+        └── b.jpg
+```
+
+**2. Comprobar antes de empezar**
+- `backend/.env` con `GEMINI_API_KEY` (N2 y N3 la necesitan; el N1 no usa IA).
+- Si los modelos buenos de Gemini no tienen cuota, las lecturas del flanco (N2) van a la **cola de la terminal** (`RODI_IA_TERMINAL=1` en el `.env`): tiene que haber una sesión de Claude Code abierta en el Mac respondiendo `backend/data/claude_queue/`. **Quien responda la cola no debe conocer las respuestas correctas** (no abrir las soluciones de Rodi antes de terminar).
+
+**3. Ejecutar**
+```bash
+cd front-end/backend
+./corregir.sh /ruta/a/datos_rodi                 # salida en ./resultados_AAAAMMDD-HHMM
+./corregir.sh /ruta/a/datos_rodi /ruta/salida    # o donde queráis
+```
+
+**4. Resultado** (lo que se entrega):
+```
+resultados_.../
+├── resultados_n1/   1.json, 2.json, …   + results.json + results.csv
+├── resultados_n2/   <foto>.json, …      + results.json + results.csv
+├── resultados_n3/   <neumático>.json, … + results.json + results.csv
+└── log.txt          todo lo que ha mostrado la ejecución
+```
+N1 y N2 se validan contra el esquema (`--validar`) en la misma ejecución: el log dice cuántos documentos son correctos.
+
+**Tiempos orientativos:** N1 instantáneo · N3 ~10-20 s por foto · N2 ~20 s por foto con Gemini (más si va por la cola). Si se corta, volver a lanzarlo: lo ya leído sale de la caché (`backend/data/score_cache/`) y no se repite.
+
+**Si Rodi da las respuestas correctas**, después (no antes) se puede medir el acierto: `python3 score.py n1 n1.txt --esperado respuestas.csv` (y lo mismo con `n2` / `n3`; para el N3, CSV `id,inner,center,outer`).
+
 ### Formato `rodi-vision/tyre-reading` v1.0
 Contrato formal: [`backend/schemas/tyre-reading.schema.json`](backend/schemas/tyre-reading.schema.json) (JSON Schema 2020-12).
 

@@ -36,6 +36,14 @@ npm run dev                 # navegador: http://localhost:5173
 
 Para compilar la app a iOS/Android, el túnel HTTPS y la API completa: [`front-end/README.md`](front-end/README.md).
 
+## Script de corrección (niveles 1, 2 y 3)
+
+```bash
+cd front-end/backend
+./corregir.sh /ruta/a/datos_rodi      # n1.txt, n2/ y n3/ dentro → un JSON por elemento en resultados_*/
+```
+Detalle (formatos de entrada y salida, tiempos, qué comprobar antes): [`front-end/README.md` → Script de corrección](front-end/README.md#script-de-corrección-n1-n2-y-n3).
+
 ## Claves y datos
 
 - Las claves (matrículas, Gemini, Sketchfab) van en `front-end/backend/.env`. **Nunca se suben a git**: se pasan en privado dentro del equipo. Plantilla: `front-end/backend/.env.example`.
