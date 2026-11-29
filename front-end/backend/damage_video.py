@@ -386,21 +386,46 @@ class XjiGeminiDetector(_Counted):
             or os.environ.get("GEMINI_API_KEY")
         if not key:
             raise RuntimeError("Falta la clave de Gemini para el detector de xji (rodi-backend/.env)")
-        modelos = os.environ.get("RODI_VIDEO_MODEL") or _env_file_value(env, "RODI_MODEL")
+        modelos = os.environ.get("RODI_VIDEO_MODEL") or _env_file_value(env, "RODI_MODEL") or ""
+        # Solo los modelos buenos: con el «lite» detecta peor y, con el límite por minuto, tarda más
+        # que pasar el vídeo a Claude (cola de la terminal). RODI_XJI_LITE=1 para permitirlo.
+        buenos = [m.strip() for m in modelos.split(",") if m.strip() and (os.environ.get("RODI_XJI_LITE") == "1"
+                                                                          or "lite" not in m)]
         os.environ.setdefault("GEMINI_API_KEY", key)  # GeminiDetector solo comprueba que exista
-        self.det = rdet.GeminiDetector(model=modelos, cache_dir=str(RODI_BACKEND / ".cache" / "llm"))
+        os.environ["RODI_RONDAS"] = os.environ.get("RODI_XJI_RONDAS", "1")  # sin rondas de espera: fallar rápido
+        self.det = rdet.GeminiDetector(model=",".join(buenos) or None, cache_dir=str(RODI_BACKEND / ".cache" / "llm"))
+        if os.environ.get("RODI_XJI_LITE") != "1":  # GeminiDetector añade el lite por su cuenta: quitarlo
+            self.det.modelos = [m for m in self.det.modelos if "lite" not in m] or self.det.modelos
+            self.det.model = self.det.modelos[0]
         self.det.client = genai.Client(api_key=key, http_options=types.HttpOptions(
-            timeout=int(float(os.getenv("RODI_TIMEOUT_S", "40")) * 1000)))
+            timeout=int(float(os.getenv("RODI_XJI_TIMEOUT_S", "30")) * 1000)))
+
+    def disponible(self) -> bool:
+        """Prueba rápida (1 consulta) de que algún modelo bueno responde; si no, ni se empieza."""
+        from google.genai import types
+        for m in self.det.modelos:
+            try:
+                self.det.client.models.generate_content(
+                    model=m, contents="Responde solo: ok",
+                    config=types.GenerateContentConfig(max_output_tokens=5))
+                return True
+            except Exception as e:
+                print(f"  Gemini (xji) {m}: no disponible ({str(e)[:80]})")
+        return False
 
     def analizar(self, imagen_jpeg: bytes, contexto: Optional[bytes] = None,
                  recortes: Optional[list] = None) -> "FrameAnalisis":
         self._count("calls")
         try:
             return self.det.analizar(imagen_jpeg, contexto=contexto, recortes=recortes)
-        except Exception as e:  # un fotograma sin respuesta no tumba el análisis
+        except Exception as e:  # al primer fallo se corta: el vídeo entero pasa a Claude (cola)
             print(f"  Gemini (xji): {str(e)[:120]}")
             self._count("failed")
-            return FrameAnalisis()
+            raise GeminiNoVa(str(e)) from None
+
+
+class GeminiNoVa(RuntimeError):
+    """El detector de xji (Gemini) no responde: el vídeo se repite con la cola de la terminal."""
 
 
 def make_detector():
@@ -440,15 +465,19 @@ def analyze(video_path: Path, out_dir: Path, uploads: Path, plate: Optional[str]
     if det.provider == "gemini" and not ai_vision.configured():
         raise RuntimeError("Falta GEMINI_API_KEY en backend/.env (o iniciar sesión en Claude Code)")
     out_dir.mkdir(parents=True, exist_ok=True)
+    if det.provider == "gemini-xji" and terminal_queue.enabled() and not det.disponible():
+        print("  Gemini (xji) sin modelos buenos disponibles: el vídeo va directamente a la cola de la terminal")
+        det = TerminalDetector()
     try:
         # con el detector de xji, su mismo umbral (scripts/damage_cli.py: 0,5) para dar su misma ficha
         conf_min = float(os.environ.get("RODI_XJI_CONFIANZA_MIN", "0.5")) if det.provider == "gemini-xji" else CONFIDENCE_MIN
         ficha = engine.analizar_video(str(video_path), det, salida_dir=str(out_dir), confianza_min=conf_min)
     except ValueError as e:  # vídeo ilegible
         raise RuntimeError(str(e)) from None
-    if det.provider == "gemini-xji" and det.calls and det.failed >= det.calls * 0.5 and terminal_queue.enabled():
-        # Sin cuota en la clave de xji: el mismo vídeo con la cola de la terminal
-        print(f"  Detector de xji sin respuesta en {det.failed}/{det.calls} consultas: paso a la cola de la terminal")
+    except GeminiNoVa:
+        if not terminal_queue.enabled():
+            raise RuntimeError("Gemini no responde (sin cuota) y la cola de la terminal está desactivada") from None
+        print("  Gemini (xji) ha fallado a mitad de vídeo: paso a la cola de la terminal")
         det = TerminalDetector()
         ficha = engine.analizar_video(str(video_path), det, salida_dir=str(out_dir), confianza_min=CONFIDENCE_MIN)
     if det.provider == "terminal" and det.failed:
