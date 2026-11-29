@@ -33,7 +33,7 @@ from .schemas import DanoFrame, FrameAnalisis, Verificacion, ZONAS, TIPOS
 # v11: campo "morro" (lado calculado con geometría) y análisis detallado de las fotos clave.
 # v12-perito: prompt de perito de xji (qué sí / qué no es un daño, comprobación previa y estado
 #     "confirmado" / "revision_humana" con motivo por daño) + recortes, morro y tipos nuevos.
-PROMPT_VERSION = "v12-perito"
+PROMPT_VERSION = "v14-perito"  # v13: caja del coche principal · v14: cajas siempre en el fotograma
 
 # Criterios compartidos por el detector y el verificador.
 NO_ES_DANO = """Lo que NO es un daño (es el error más frecuente; no lo reportes):
@@ -185,15 +185,19 @@ daños sobre todo en los recortes; no son otro coche ni otro momento.
 ==================================================
 8. RESPUESTA
 ==================================================
-- "imagen": número de la imagen donde mejor se ve el daño (1, 2 o 3); si se ve en
-  varias, la del recorte ampliado. Un mismo daño se reporta UNA sola vez.
-- "box_2d": [ymin, xmin, ymax, xmax] en escala 0-1000 DE ESA IMAGEN, rodeando SOLO
-  el daño, no toda la pieza.
+- Un mismo daño se reporta UNA sola vez, aunque se vea en varias imágenes.
+- "box_2d": [ymin, xmin, ymax, xmax] en escala 0-1000, SIEMPRE en coordenadas de la
+  IMAGEN 1 (el fotograma completo), aunque el daño lo hayas visto mejor en un
+  recorte. Rodea SOLO el daño, no toda la pieza.
+- "coche": [ymin, xmin, ymax, xmax] en escala 0-1000 de la IMAGEN 1, rodeando el
+  COCHE PRINCIPAL entero (el que se inspecciona: el más cercano y grande).
+  SOLO se reportan daños de ese coche: nunca de otros coches aparcados al lado o
+  al fondo, ni del suelo, las hojas o la acera.
 Devuelve EXCLUSIVAMENTE JSON válido, sin Markdown:
-{{"vista": "...", "morro": "izquierda", "color": "blanco", "matricula": "1234BCD" | null, "danos": [
-  {{"tipo": "rayada", "pieza": "puerta delantera derecha", "imagen": 2, "box_2d": [ymin, xmin, ymax, xmax],
+{{"vista": "...", "morro": "izquierda", "coche": [ymin, xmin, ymax, xmax], "color": "blanco", "matricula": "1234BCD" | null, "danos": [
+  {{"tipo": "rayada", "pieza": "puerta delantera derecha", "box_2d": [ymin, xmin, ymax, xmax],
     "confianza": 0.9, "estado": "confirmado", "motivo": "Arañazo que levanta la pintura bajo la maneta"}},
-  {{"tipo": "golpe", "pieza": "aleta trasera izquierda", "imagen": 1, "box_2d": [ymin, xmin, ymax, xmax],
+  {{"tipo": "golpe", "pieza": "aleta trasera izquierda", "box_2d": [ymin, xmin, ymax, xmax],
     "confianza": 0.5, "estado": "revision_humana", "motivo": "El reflejo se ondula, pero podría ser el nervio de la aleta"}}
 ]}}
 Si no hay daños ni dudas: "danos": [].
@@ -348,6 +352,11 @@ class GeminiDetector:
             partes.append(types.Part.from_bytes(data=contexto, mime_type="image/jpeg"))
         texto, modelo = self._llamar(partes + [PROMPT])
         resultado = _parsear(texto)
+        # El prompt pide las cajas SIEMPRE en coordenadas del fotograma completo: no se
+        # reconvierten desde los recortes (el modelo decía "recorte" con coordenadas del
+        # fotograma y los círculos acababan en el suelo).
+        for d in resultado.danos:
+            d.imagen = 1
         if not recortes:
             self._cache(imagen_jpeg, modelo).write_text(resultado.model_dump_json())
         return resultado
@@ -502,7 +511,17 @@ def _parsear(texto: str) -> FrameAnalisis:
     color = datos.get("color")
     color = color.strip().lower()[:30] if isinstance(color, str) and color.strip() else None
     morro = datos.get("morro") if datos.get("morro") in ("izquierda", "derecha", "camara", "fondo") else None
-    return FrameAnalisis(vista=vista, morro=morro, color=color, matricula=matricula or None, danos=danos)
+    coche = None
+    b = datos.get("coche")
+    if isinstance(b, (list, tuple)) and len(b) == 4:
+        try:
+            ymin, xmin, ymax, xmax = (min(1.0, max(0.0, float(x) / 1000)) for x in b)
+            if xmax - xmin > 0.1 and ymax - ymin > 0.1:  # una caja de coche diminuta no es fiable
+                coche = [xmin, ymin, xmax, ymax]
+        except (TypeError, ValueError):
+            pass
+    return FrameAnalisis(vista=vista, morro=morro, coche=coche, color=color,
+                         matricula=matricula or None, danos=danos)
 
 
 def crear_detector(nombre: str | None = None):

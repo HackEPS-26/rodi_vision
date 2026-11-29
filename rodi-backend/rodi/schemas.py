@@ -78,6 +78,9 @@ class FrameAnalisis(BaseModel):
     # Hacia dónde apunta el morro EN LA IMAGEN: izquierda | derecha | camara | fondo.
     # Con esto se calcula el lado del coche (los LLM confunden su izquierda con la de la imagen).
     morro: Optional[str] = None
+    # Caja del COCHE PRINCIPAL en el fotograma [x1, y1, x2, y2] 0-1: los daños fuera de ella
+    # (otro coche aparcado detrás, el suelo…) se descartan.
+    coche: Optional[list[float]] = None
     color: Optional[str] = None               # color de la pintura, referencia para los daños
     matricula: Optional[str] = None           # leída en este fotograma, si se ve
     danos: list[DanoFrame] = []
