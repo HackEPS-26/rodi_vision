@@ -405,7 +405,7 @@ function NewInspection({ onStart }) {
     if (clean.length < 4) return;
     const t = setTimeout(() => {
       api.lookup(clean, complete).then(setInfo, () => setInfo(null));
-    }, 900); // esperar a que termine de escribir antes de consultar
+    }, complete ? 300 : 900); // matrícula completa: consultar casi al instante; si no, esperar a que termine de escribir
     return () => clearTimeout(t);
   }, [clean, complete]);
 
