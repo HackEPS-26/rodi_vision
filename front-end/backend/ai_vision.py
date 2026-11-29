@@ -154,10 +154,13 @@ def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, 
     """Pregunta a la IA. Si Gemini no responde y RODI_IA_TERMINAL=1, la consulta va a la cola de
     Claude en la terminal del Mac (terminal_queue)."""
     global last_provider
+    # Con la cola de la terminal activa, una lectura precisa (el DOT del flanco) que los modelos buenos
+    # de Gemini no pueden hacer (sin cuota) va a Claude, que lee el DOT; el «lite» no lo ve.
+    to_terminal = bool(kind) and terminal_queue.enabled()
     try:
-        return _ask_json(prompt, images, schema, temperature, accurate, patience)
+        return _ask_json(prompt, images, schema, temperature, accurate, patience, lite_fallback=not to_terminal)
     except VisionError:
-        if not kind or not terminal_queue.enabled():  # solo las consultas marcadas van a la terminal
+        if not to_terminal:  # solo las consultas marcadas van a la terminal
             raise
     try:
         result = terminal_queue.ask(prompt, images, schema, kind=kind)
@@ -168,7 +171,7 @@ def ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, 
 
 
 def _ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1, accurate: bool = False,
-              patience: float = 0) -> dict:
+              patience: float = 0, lite_fallback: bool = True) -> dict:
     """Pregunta a la IA con 0..n imágenes (bytes JPEG/PNG o rutas) y respuesta JSON con esquema.
 
     Orden: Gemini -> si falla, Claude Code en el ordenador (suscripción) -> si es una lectura que
@@ -193,7 +196,7 @@ def _ask_json(prompt: str, images: list, schema: dict, temperature: float = 0.1,
                 return result
             except claude_cli.ClaudeError:
                 pass
-        if accurate:  # último recurso: un modelo lite (lee peor el DOT, pero algo devuelve)
+        if accurate and lite_fallback:  # último recurso: un modelo lite (lee peor el DOT, pero algo devuelve)
             result = _ask_gemini(prompt, images, schema, temperature, accurate=False, patience=patience)
             last_provider = "gemini-lite"
             return result
