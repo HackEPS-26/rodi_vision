@@ -147,7 +147,7 @@ Las consultas con imágenes (flanco, desgaste, vídeo) pueden ir a tres sitios, 
 | **Claude Code sin interfaz** (`claude -p`, `backend/claude_cli.py`) | Si Gemini falla y en ese ordenador hay una sesión de Claude Code iniciada (suscripción del usuario). Totalmente automático | `CLAUDE_FALLBACK=1`, `CLAUDE_FALLBACK_MODEL` |
 | **Cola de la terminal** (`backend/terminal_queue.py`, `damage_video.TerminalDetector`) | Sin cuota de Gemini ni `claude -p`: el servidor deja cada consulta en `backend/data/claude_queue/<trabajo>/` (imágenes, `prompt.md`, `schema.json` y un fichero `PENDIENTE`) y espera hasta 45 min a que aparezca `respuesta.json`. La responde una sesión de Claude Code abierta en el Mac que vigila la carpeta | `RODI_IA_TERMINAL=1`, `RODI_VIDEO_IA=terminal`, `RODI_TERMINAL_ESPERA_S` |
 
-`RODI_VIDEO_IA` elige el detector del vídeo: `auto` (Claude si tiene sesión, si no Gemini), `claude`, `gemini` o `terminal`.
+`RODI_VIDEO_IA` elige el detector del vídeo: `auto` (Claude si tiene sesión, si no Gemini), `claude`, `gemini`, `terminal` o **`xji`**: el detector de `rodi-backend` tal cual (`scripts/damage_cli.py`: Gemini `RODI_MODEL`, fotograma + sus dos mitades ampliadas en consultas aparte, umbral 0,5), con la clave y la caché de `rodi-backend/.env` y `.cache/llm` (un vídeo ya analizado con el CLI sale al instante). Con jordi encuentra ~7 de los 10 daños de la ficha de Rodi (la cola, 3). Gasta ~90 consultas por vídeo; si más de la mitad fallan (cuota), repite el vídeo con la cola de la terminal.
 
 > **Ojo:** con la cola de la terminal, si nadie la atiende, los análisis se quedan esperando y caducan a los 45 min. En un ordenador sin esa sesión, usad `RODI_VIDEO_IA=auto` y `RODI_IA_TERMINAL=0`.
 

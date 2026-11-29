@@ -357,7 +357,55 @@ class TerminalDetector(ClaudeVideoDetector):
         return [rdet._parsear(json.dumps(by_n[n])) if n in by_n else FrameAnalisis() for n in range(1, len(items) + 1)]
 
 
+RODI_BACKEND = Path(__file__).resolve().parents[2] / "rodi-backend"
+
+
+def _env_file_value(path: Path, key: str) -> Optional[str]:
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith(key + "="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'") or None
+    except OSError:
+        pass
+    return None
+
+
+class XjiGeminiDetector(_Counted):
+    """El detector de vídeo de xji tal cual (rodi-backend: scripts/damage_cli.py): Gemini fotograma a
+    fotograma, con sus dos mitades ampliadas en consultas aparte (3 por fotograma) y el modelo bueno
+    (RODI_MODEL de rodi-backend/.env, p. ej. gemini-3.6-flash). Usa la clave y la caché de rodi-backend,
+    así un vídeo que ya analizó el CLI sale al instante. RODI_VIDEO_IA=xji."""
+    provider = "gemini-xji"
+
+    def __init__(self):
+        super().__init__()
+        from google import genai
+        from google.genai import types
+        env = RODI_BACKEND / ".env"
+        key = os.environ.get("RODI_VIDEO_GEMINI_API_KEY") or _env_file_value(env, "GEMINI_API_KEY") \
+            or os.environ.get("GEMINI_API_KEY")
+        if not key:
+            raise RuntimeError("Falta la clave de Gemini para el detector de xji (rodi-backend/.env)")
+        modelos = os.environ.get("RODI_VIDEO_MODEL") or _env_file_value(env, "RODI_MODEL")
+        os.environ.setdefault("GEMINI_API_KEY", key)  # GeminiDetector solo comprueba que exista
+        self.det = rdet.GeminiDetector(model=modelos, cache_dir=str(RODI_BACKEND / ".cache" / "llm"))
+        self.det.client = genai.Client(api_key=key, http_options=types.HttpOptions(
+            timeout=int(float(os.getenv("RODI_TIMEOUT_S", "40")) * 1000)))
+
+    def analizar(self, imagen_jpeg: bytes, contexto: Optional[bytes] = None,
+                 recortes: Optional[list] = None) -> "FrameAnalisis":
+        self._count("calls")
+        try:
+            return self.det.analizar(imagen_jpeg, contexto=contexto, recortes=recortes)
+        except Exception as e:  # un fotograma sin respuesta no tumba el análisis
+            print(f"  Gemini (xji): {str(e)[:120]}")
+            self._count("failed")
+            return FrameAnalisis()
+
+
 def make_detector():
+    if VIDEO_AI in ("xji", "gemini-xji"):
+        return XjiGeminiDetector()
     if VIDEO_AI == "claude" or (VIDEO_AI == "auto" and claude_cli.logged_in()):
         return ClaudeVideoDetector()
     if VIDEO_AI == "terminal":
@@ -393,9 +441,16 @@ def analyze(video_path: Path, out_dir: Path, uploads: Path, plate: Optional[str]
         raise RuntimeError("Falta GEMINI_API_KEY en backend/.env (o iniciar sesión en Claude Code)")
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        ficha = engine.analizar_video(str(video_path), det, salida_dir=str(out_dir), confianza_min=CONFIDENCE_MIN)
+        # con el detector de xji, su mismo umbral (scripts/damage_cli.py: 0,5) para dar su misma ficha
+        conf_min = float(os.environ.get("RODI_XJI_CONFIANZA_MIN", "0.5")) if det.provider == "gemini-xji" else CONFIDENCE_MIN
+        ficha = engine.analizar_video(str(video_path), det, salida_dir=str(out_dir), confianza_min=conf_min)
     except ValueError as e:  # vídeo ilegible
         raise RuntimeError(str(e)) from None
+    if det.provider == "gemini-xji" and det.calls and det.failed >= det.calls * 0.5 and terminal_queue.enabled():
+        # Sin cuota en la clave de xji: el mismo vídeo con la cola de la terminal
+        print(f"  Detector de xji sin respuesta en {det.failed}/{det.calls} consultas: paso a la cola de la terminal")
+        det = TerminalDetector()
+        ficha = engine.analizar_video(str(video_path), det, salida_dir=str(out_dir), confianza_min=CONFIDENCE_MIN)
     if det.provider == "terminal" and det.failed:
         raise RuntimeError("Claude no ha respondido desde la terminal del Mac. Vuelve a lanzar el análisis.")
     if det.calls and det.failed >= det.calls * 0.5 and not det.cached:
