@@ -248,6 +248,10 @@ def _corregir_lados(r):
     elif v in ("frontal", "trasera"):
         for d in r.danos:
             t = _txt(d.pieza)
+            # Piezas centrales (portón, capó, techo...): «a la izquierda del logo» es una posición
+            # relativa, no el lado del coche. Solo se corrigen esquinas y piezas laterales.
+            if any(k in t for k in _CENTRO) and not any(k in t for k in _LATERALES + _ESQUINAS):
+                continue
             if not d.caja or not (any(k in t for k in _LATERALES + _ESQUINAS) or re.search(r"izquierd|derech", t)):
                 continue
             cx = (d.caja[0] + d.caja[2]) / 2
@@ -277,10 +281,26 @@ def _suavizar_lados(resultados, ventana: int = 2) -> None:
 
 
 def _pieza_clave(pieza: str) -> str:
-    """'Paragolpes_delantero' / 'parachoques delantero derecho' -> misma clave."""
+    """'Paragolpes_delantero' / 'parachoques delantero derecho' -> misma clave.
+
+    Pieza (dos primeras palabras) + lado + si es la parte central: así «paragolpes trasero,
+    centro» y «paragolpes trasero, esquina derecha» son dos daños distintos, pero «paragolpes
+    trasero derecho» y «paragolpes trasero, esquina derecha» siguen siendo el mismo."""
     t = unicodedata.normalize("NFKD", pieza or "").encode("ascii", "ignore").decode().lower()
     t = t.replace("_", " ").replace("parachoques", "paragolpes").replace("capot", "capo")
-    return " ".join(t.split()[:2])
+    t = re.sub(r"[^a-z0-9 ]", " ", t)
+    base = " ".join(t.split()[:2])
+    lado = "izq" if "izquierd" in t else "der" if "derech" in t else ""
+    centro = "centro" if re.search(r"\bcentr|\bmatricula\b|\bmedio\b", t) and not lado else ""
+    return " ".join(x for x in (base, lado, centro) if x)
+
+
+def _misma_pieza(a: str, b: str) -> bool:
+    """Misma clave, o la misma pieza sin precisar en una de las dos ('paragolpes trasero')."""
+    if a == b:
+        return True
+    ba, bb = " ".join(a.split()[:2]), " ".join(b.split()[:2])
+    return ba == bb and (a == ba or b == bb)
 
 
 def agrupar(detecciones, ventana_s: float = 3.0) -> list[dict]:
@@ -296,7 +316,7 @@ def agrupar(detecciones, ventana_s: float = 3.0) -> list[dict]:
         # Mismo tipo y misma pieza, seguidos en el tiempo. La vista no se exige si la pieza
         # se sabe: al rodear el coche, un daño en la esquina pasa de "frontal" a "tres cuartos".
         g = next((g for g in grupos
-                  if g["tipo"] == d.tipo and g["pieza"] == pieza and (pieza or g["zona"] == vista)
+                  if g["tipo"] == d.tipo and _misma_pieza(g["pieza"], pieza) and (pieza or g["zona"] == vista)
                   # el desgaste y las piezas que faltan son del coche entero: se juntan en todo el vídeo
                   and (frame.t - g["ultimo_t"] <= ventana_s or (pieza and d.tipo in ("deterioro", "falta_pieza")))
                   and all(f.idx != frame.idx for f, _ in g["items"])), None)
