@@ -324,6 +324,7 @@ class GeminiDetector:
             self.modelos.append("gemini-flash-lite-latest")
         self.model = self.modelos[0]
         self._sin_thinking_config: set[str] = set()  # modelos que rechazan thinking_level
+        self._agotados: set[str] = set()  # cuota DIARIA agotada: no se vuelven a probar hoy
         self.cache = Path(cache_dir)
         self.cache.mkdir(parents=True, exist_ok=True)
         print(f"Gemini: usando {self.model} (alternativas: {', '.join(self.modelos[1:]) or 'ninguna'})")
@@ -384,7 +385,10 @@ class GeminiDetector:
         # La cuota gratuita es por minuto: con varias rondas espaciadas se recupera sola.
         rondas = int(os.getenv("RODI_RONDAS", "5"))
         for ronda in range(rondas):
-            for modelo in self.modelos[inicio:] + self.modelos[:inicio]:
+            vivos = [m for m in self.modelos[inicio:] + self.modelos[:inicio] if m not in self._agotados]
+            if not vivos:
+                break  # todos con la cuota DIARIA agotada: esperar no sirve
+            for modelo in vivos:
                 for intento in range(2):
                     try:
                         config = dict(response_mime_type="application/json", temperature=0)
@@ -413,16 +417,29 @@ class GeminiDetector:
                         if code == 404:
                             print(f"  {modelo} no existe para tu clave (404).")
                             break
+                        if code == 504:  # DEADLINE_EXCEEDED: el modelo va lento, al siguiente
+                            print(f"  {modelo}: sin respuesta (504).")
+                            break
                         if code not in (429, 500, 503):
                             raise
+                        # Google escribe "PerDay" (GenerateRequestsPerDay...): cuota del día agotada
+                        texto_error = str(e).lower()
+                        if code == 429 and ("perday" in texto_error or "per day" in texto_error):
+                            if modelo not in self._agotados:
+                                print(f"  {modelo}: cuota DIARIA agotada, no se vuelve a probar hoy.")
+                            self._agotados.add(modelo)
+                            break
                         print(f"  {modelo}: error {code}.")
                         if intento == 0:
                             time.sleep(2)
-            if ronda == rondas - 1:
+            if ronda == rondas - 1 or len(self._agotados) == len(self.modelos):
                 break
             espera = 15 + 10 * ronda + random.uniform(0, 5)  # con jitter: los hilos no reintentan a la vez
             print(f"  Todos los modelos saturados; reintento en {espera:.0f}s…")
             time.sleep(espera)
+        if len(self._agotados) == len(self.modelos):
+            raise RuntimeError("Cuota diaria de Gemini agotada en todos los modelos de RODI_MODEL. "
+                               "Usa otra GEMINI_API_KEY en el .env o espera al reinicio diario.")
         raise RuntimeError("Todos los modelos de RODI_MODEL fallan ahora mismo. "
                            "Espera unos minutos o añade otro modelo a la lista.")
 
