@@ -403,7 +403,11 @@ class GeminiDetector:
                         config = dict(response_mime_type="application/json", temperature=0)
                         if modelo not in self._sin_thinking_config:
                             # Sin esto, cada fotograma puede tardar >1 min "pensando".
-                            config["thinking_config"] = types.ThinkingConfig(thinking_level="low")
+                            try:
+                                config["thinking_config"] = types.ThinkingConfig(thinking_level="low")
+                            except Exception:
+                                # google-genai < 1.51 no conoce thinking_level: usar presupuesto equivalente.
+                                config["thinking_config"] = types.ThinkingConfig(thinking_budget=1024)
                         resp = self.client.models.generate_content(
                             model=modelo,
                             contents=contents,
