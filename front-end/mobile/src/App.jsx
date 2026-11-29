@@ -1381,7 +1381,7 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
     setError("");
     try {
       const fresh = await api.reanalyzeTread(inspection.id, position);
-      onUpdate((prev) => mergeInspection(prev, fresh));
+      onUpdate(fresh);
     } catch (e) {
       setError(e.message);
     }

@@ -449,13 +449,13 @@ def upload_tyre(
         tyre = insp["tyres"].get(position, {})
 
         if sidewall:
-            tyre["sidewall_photo"] = store_file(inspection_id, sidewall, f"{position}_sidewall")
+            tyre["sidewall_photo"] = store_file(inspection_id, sidewall, f"{position}_sidewall_{uuid.uuid4().hex[:4]}")
             tyre["sidewall_status"] = "analyzing"
             tyre.pop("sidewall", None)
             tyre.pop("sidewall_error", None)
             background.add_task(sidewall_job, inspection_id, position, tyre["sidewall_photo"])
         if tread:
-            tyre["tread_photo"] = store_file(inspection_id, tread, f"{position}_tread")
+            tyre["tread_photo"] = store_file(inspection_id, tread, f"{position}_tread_{uuid.uuid4().hex[:4]}")
             tyre["tread_status"] = "analyzing"
             tyre.pop("tread_mm", None)
             tyre.pop("tread_error", None)
