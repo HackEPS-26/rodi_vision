@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, getApiUrl, setApiUrl } from "./api";
 import Car3D from "./components/Car3D";
 import { buzz, keepAwake, rememberInspection, rememberedInspection } from "./feedback";
+import { lidarAvailable, scanTread } from "./lidar";
 import { damagesFromReport, sizeFromReport, wheelsFromReport } from "@shared/car3d.js";
 
 const POSITIONS = [
@@ -32,7 +33,15 @@ function mergeInspection(prev, fresh) {
   const tyres = { ...fresh.tyres };
   for (const [pos, old] of Object.entries(prev.tyres || {})) {
     const t = { ...(tyres[pos] || {}) };
-    if (!t.tread_photo && old.tread_photo) t.tread_photo = old.tread_photo;
+    if (!t.tread_photo && old.tread_photo) {
+      t.tread_photo = old.tread_photo;
+      t.tread_status = old.tread_status;
+    } else if (t.tread_photo === old.tread_photo && t.tread_status === "analyzing" && old.tread_status && old.tread_status !== "analyzing") {
+      // una consulta antigua no debe devolver a "midiendo" una rueda ya medida
+      t.tread_status = old.tread_status;
+      t.tread_mm = old.tread_mm;
+      t.status = old.status;
+    }
     tyres[pos] = t;
   }
   const sizes = { ...(fresh.sizes || {}) };
@@ -125,6 +134,8 @@ function VehicleLine({ vehicle }) {
 
 // ---------------------------------------------------------------- App
 
+lidarAvailable(); // comprobar al arrancar (sale en el registro de la app)
+
 export default function App() {
   // home | settings | new | vehicles | vehicle | inspection | sizes | wear | video
   // Enlaces directos (útiles para la demo): #vehicle=0343KFV o #inspection=<id>
@@ -145,7 +156,7 @@ export default function App() {
   const analyzing =
     !!inspection &&
     (Object.values(inspection.sizes || {}).some((e) => e.status === "analyzing") ||
-      Object.values(inspection.tyres).some((t) => t.sidewall_status === "analyzing"));
+      Object.values(inspection.tyres).some((t) => t.sidewall_status === "analyzing" || t.tread_status === "analyzing"));
   useEffect(() => {
     if (!analyzing || !inspection) return;
     const id = inspection.id;
@@ -1189,23 +1200,124 @@ function SizesStep({ inspection, onUpdate, onNext }) {
 
 // ---------------------------------------------------------------- Paso 2: desgaste
 
+// Resultado del N3 (Gerard) + perfil del LiDAR si se ha medido con él
+function TreadResult({ tyre, onRetry }) {
+  if (!tyre || !tyre.tread_photo || tyre.tread_status === "analyzing") return null;
+  const lid = tyre.lidar;
+  if (tyre.tread_mm && tyre.status) {
+    const st = STATUS[tyre.status] || { label: tyre.status, cls: "" };
+    return (
+      <div className="result tread-result">
+        <b>
+          Int {mm(tyre.tread_mm.inner)} · Cen {mm(tyre.tread_mm.center)} · Ext {mm(tyre.tread_mm.outer)} mm{" "}
+          <span className={`pill ${st.cls}`}>{st.label}</span>
+        </b>
+        {tyre.tread_reference && <span>Referencia: {tyre.tread_reference}</span>}
+        {tyre.tread_scale_mm_per_px && tyre.sidewall?.width_mm && (
+          <span className="muted small">
+            Escala {String(tyre.tread_scale_mm_per_px).replace(".", ",")} mm/píxel (por el ancho de {tyre.sidewall.width_mm} mm)
+          </span>
+        )}
+        {tyre.tread_twi_photo && (
+          <a className="twi-photo" href={getApiUrl() + tyre.tread_twi_photo} target="_blank" rel="noreferrer">
+            <img src={getApiUrl() + tyre.tread_twi_photo} alt="Medida con el testigo de desgaste" />
+            <small>
+              <i className="dot-y" /> taco · <i className="dot-g" /> testigo (1,6 mm) · <i className="dot-r" /> fondo del surco
+            </small>
+          </a>
+        )}
+        {lid && <LidarProfile lidar={lid} />}
+        <button type="button" className="link small" onClick={onRetry}>
+          ↻ Volver a medir
+        </button>
+      </div>
+    );
+  }
+  if (tyre.tread_status === "error" || !tyre.tread_mm) {
+    return (
+      <div className="result bad">
+        <span>⚠ {tyre.tread_error || "Pendiente de medir el desgaste"}</span>
+        {lid && <LidarProfile lidar={lid} />}
+        <button type="button" className="btn retry" onClick={onRetry}>
+          ↻ Volver a medir
+        </button>
+      </div>
+    );
+  }
+  return null;
+}
+
+// Perfil de la banda según el LiDAR: los surcos son los valles
+function LidarProfile({ lidar }) {
+  const p = (lidar.profile_mm || []).map((v) => (v == null ? null : Number(v)));
+  const vals = p.filter((v) => v != null);
+  const z = lidar.zones_mm || {};
+  if (vals.length < 4) return <span className="muted small">LiDAR: {lidar.error || "sin relieve útil"}</span>;
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = Math.max(1, hi - lo);
+  const W = 300, H = 56;
+  const pts = p.map((v, i) => (v == null ? null : `${((i / (p.length - 1)) * W).toFixed(1)},${(4 + ((v - lo) / span) * (H - 8)).toFixed(1)}`)).filter(Boolean);
+  return (
+    <div className="lidar-box">
+      <small>
+        📐 LiDAR · {Math.round(lidar.distance_mm / 10)} cm · confianza {lidar.confidence} · ±{mm(lidar.noise_mm)} mm
+      </small>
+      <svg viewBox={`0 0 ${W} ${H}`} className="lidar-profile" aria-label="Perfil de la banda según el LiDAR">
+        <line x1={W / 3} y1="0" x2={W / 3} y2={H} />
+        <line x1={(2 * W) / 3} y1="0" x2={(2 * W) / 3} y2={H} />
+        <polyline points={pts.join(" ")} />
+      </svg>
+      <small>
+        Surcos según el relieve: {["inner", "center", "outer"].map((k, i) => `${["Int", "Cen", "Ext"][i]} ${mm(z[k])}`).join(" · ")} mm
+      </small>
+    </div>
+  );
+}
+
 function WearStep({ inspection, onUpdate, onNext, onBack }) {
   const done = POSITIONS.filter((p) => tyreDone(inspection.tyres[p.id])).length;
   const next = nextWheel(inspection);
   const sizes = Object.values(inspection.sizes || {});
   const reading = sizes.some((e) => e.status === "analyzing");
+  const measuring = POSITIONS.some((p) => inspection.tyres[p.id]?.tread_status === "analyzing");
   const sizeError = sizes.some((e) => e.status === "error");
-  const up = useUploads(async (position, file) => {
-    const fresh = await api.uploadTyrePhoto(inspection.id, position, "tread", file);
+  const [hasLidar, setHasLidar] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    lidarAvailable().then(setHasLidar);
+  }, []);
+  const up = useUploads(async (position, payload) => {
+    const { file, lidar } = payload instanceof File ? { file: payload, lidar: null } : payload;
+    const fresh = await api.uploadTyrePhoto(inspection.id, position, "tread", file, lidar);
     onUpdate((prev) => mergeInspection(prev, fresh));
   });
 
-  async function upload(position, file) {
-    const ok = await up.upload(position, file);
+  async function upload(position, payload) {
+    const ok = await up.upload(position, payload);
     if (!ok) return;
     // Llevar la vista a la siguiente rueda pendiente
     const pending = POSITIONS.find((p) => p.id !== position && !tyreDone(inspection.tyres[p.id]));
     if (pending) setTimeout(() => document.getElementById(`tread-${pending.id}-slot`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
+  }
+
+  async function lidarScan(position) {
+    setError("");
+    try {
+      const r = await scanTread();
+      if (r) await upload(position, r);
+    } catch (e) {
+      setError(`LiDAR: ${e.message || e}`);
+      buzz("error");
+    }
+  }
+
+  async function retryTread(position) {
+    setError("");
+    try {
+      const fresh = await api.reanalyzeTread(inspection.id, position);
+      onUpdate((prev) => mergeInspection(prev, fresh));
+    } catch (e) {
+      setError(e.message);
+    }
   }
 
   return (
@@ -1217,8 +1329,11 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
           {done}/4
         </span>
       </div>
-      <p className="muted">Foto de la banda de rodadura, rueda a rueda dando la vuelta. También puedes tocar la rueda en el coche.</p>
-      {reading && <p className="info">⏳ Leyendo la medida en segundo plano…</p>}
+      <p className="muted">
+        Foto de cerca y de lado de un surco principal justo donde está el testigo de desgaste (lo indica la marca ▲ o TWI en el hombro): el testigo mide 1,6 mm y sirve de regla.
+        {hasLidar ? " Con «Medir con LiDAR» el iPhone mide además el relieve de los surcos." : ""}
+      </p>
+      {(reading || measuring) && <p className="info">⏳ {measuring ? "Midiendo la profundidad del dibujo…" : "Leyendo la medida en segundo plano…"}</p>}
       {sizeError && (
         <p className="warn">
           ⚠ No se ha podido leer la medida.{" "}
@@ -1227,21 +1342,32 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
           </button>
         </p>
       )}
-      {POSITIONS.map((p) => (
-        <PhotoSlot
-          key={p.id}
-          id={`tread-${p.id}`}
-          label={p.label}
-          hint="De frente al dibujo, con buena luz"
-          url={inspection.tyres[p.id]?.tread_photo}
-          busy={!!up.uploading[p.id]}
-          busyText="Subiendo…"
-          next={next && next.id === p.id}
-          failed={up.isFailed(p.id)}
-          onRetry={() => up.retry(p.id)}
-          onFile={(f) => upload(p.id, f)}
-        />
-      ))}
+      {POSITIONS.map((p) => {
+        const tyre = inspection.tyres[p.id];
+        return (
+          <div key={p.id} className="stack-tight">
+            <PhotoSlot
+              id={`tread-${p.id}`}
+              label={p.label}
+              hint="De lado al surco, donde está el testigo (marca ▲/TWI en el hombro)"
+              url={tyre?.tread_photo}
+              busy={!!up.uploading[p.id] || tyre?.tread_status === "analyzing"}
+              busyText={up.uploading[p.id] ? "Subiendo…" : "Midiendo con IA…"}
+              next={next && next.id === p.id}
+              failed={up.isFailed(p.id)}
+              onRetry={() => up.retry(p.id)}
+              onFile={(f) => upload(p.id, f)}
+            />
+            {hasLidar && !up.uploading[p.id] && tyre?.tread_status !== "analyzing" && (
+              <button type="button" className="btn lidar-btn" onClick={() => lidarScan(p.id)}>
+                📐 Medir con LiDAR
+              </button>
+            )}
+            <TreadResult tyre={tyre} onRetry={() => retryTread(p.id)} />
+          </div>
+        );
+      })}
+      {error && <p className="error">{error}</p>}
       <ActionBar>
         <button className="btn primary" onClick={onNext} disabled={up.busyAny}>
           {done === 4 ? "Siguiente: vuelta 360° ›" : `Saltar (${4 - done} sin foto) ›`}

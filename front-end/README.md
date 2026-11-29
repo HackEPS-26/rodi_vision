@@ -66,6 +66,13 @@ Contrato formal: [`backend/schemas/tyre-reading.schema.json`](backend/schemas/ty
 
 **Requisitos**: N1 solo Python 3.9+. N2 usa Gemini (`GEMINI_API_KEY` en `backend/.env`) y Pillow; cada foto se lee 2-3 veces y la fecha DOT solo se confirma si dos lecturas coinciden. Las lecturas del modelo bueno se guardan en caché (`backend/data/score_cache/`).
 
+## N3 · Profundidad del dibujo (IA + LiDAR)
+
+- **IA (Gerard):** foto de la banda con una moneda de 1 € en el surco (la corona dorada mide ~3,5 mm), testigos de desgaste (1,6 mm) y ejemplos medidos con profundímetro (`backend/references/manifest.json`, few-shot). Dos lecturas en paralelo y se promedian; si una falla, vale la otra.
+- **LiDAR del iPhone (app nativa, plugin `TreadScan` en `mobile/ios/App/App/TreadScan.swift`):** en iPhone/iPad Pro aparece «📐 Medir con LiDAR». ARKit da la profundidad (`sceneDepth`, 256×192). Se promedian ~20 fotogramas, se ajusta una superficie cuadrática a la banda (compensa la curvatura del neumático) y del relieve que sobra sale el perfil de lado a lado: los surcos son los valles. Devuelve la profundidad por zona, la distancia, la escala de la foto (mm/píxel), el ruido y una confianza.
+- **Fusión:** la medida del LiDAR se manda con la foto (`lidar`, JSON) y se añade al prompt como contraste. Si la IA no responde y el LiDAR tiene confianza media o alta, la rueda se queda con la medida del LiDAR (`tread_source: "lidar"`).
+- **Límites:** el LiDAR del iPhone tiene poca resolución para surcos de 2–8 mm (ruido típico de ±0,5–1 mm a 25–35 cm). Las 4 referencias actuales son todas de 5,0 mm: hacen falta ejemplos a 2, 3,5, 6 y 8 mm para que la IA no tienda a 5 mm. Falta medir el error con un banco de pruebas, como `eval_n5.py`.
+
 ## N5 · Daños en el vídeo de 360°
 
 El motor es el de `../rodi-backend/rodi`, hecho por xji: fotogramas nítidos → daños por fotograma con IA → agrupar el mismo daño entre fotogramas → segunda opinión de cada candidato (descarta reflejos, suciedad, sensores...) → posición en el coche y cobertura de las 8 zonas. `backend/damage_video.py` lo integra en la inspección:

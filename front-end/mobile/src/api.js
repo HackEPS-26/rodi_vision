@@ -60,9 +60,10 @@ export const api = {
     }),
   inspection: (id) => request(`/api/inspections/${id}`),
   // Sube una foto de la rueda; el backend la analiza con IA y devuelve la inspección actualizada
-  uploadTyrePhoto: async (id, position, kind, file) => {
+  uploadTyrePhoto: async (id, position, kind, file, lidar = null) => {
     const form = new FormData();
     form.append(kind, await shrink(file));
+    if (lidar) form.append("lidar", JSON.stringify(lidar)); // medida del LiDAR de la misma toma
     return request(`/api/inspections/${id}/tyres/${position}`, { method: "POST", body: form });
   },
   // Foto de la medida: axle = "all" (las 4 ruedas) o "rear" (solo traseras, si llevan otra medida)
@@ -85,6 +86,7 @@ export const api = {
       body: JSON.stringify({ dot }),
     }),
   reanalyzeSize: (id, axle) => request(`/api/inspections/${id}/size/${axle}/analyze`, { method: "POST" }),
+  reanalyzeTread: (id, position) => request(`/api/inspections/${id}/tyres/${position}/analyze-tread`, { method: "POST" }),
   deleteSize: (id, axle) => request(`/api/inspections/${id}/size/${axle}`, { method: "DELETE" }),
   uploadVideo: (id, video) => {
     const form = new FormData();

@@ -404,6 +404,7 @@ def upload_tyre(
     inner: Optional[float] = Form(None),
     center: Optional[float] = Form(None),
     outer: Optional[float] = Form(None),
+    lidar: Optional[str] = Form(None),
 ):
     """Guarda las fotos y responde al momento. La lectura del flanco (N2) se hace en segundo
     plano: la app ve sidewall_status = "analyzing" y consulta hasta que pasa a "done"/"error"."""
@@ -420,9 +421,19 @@ def upload_tyre(
             tyre.pop("sidewall_error", None)
             background.add_task(sidewall_job, inspection_id, position, tyre["sidewall_photo"])
         if tread:
-            # La foto se guarda. La profundidad (N3) se medirá con la plantilla de referencia,
-            # no con IA (decisión del equipo): de momento queda pendiente.
             tyre["tread_photo"] = store_file(inspection_id, tread, f"{position}_tread")
+            tyre["tread_status"] = "analyzing"
+            tyre.pop("tread_mm", None)
+            tyre.pop("tread_error", None)
+            tyre.pop("tread_reference", None)
+            tyre.pop("tread_notes", None)
+            tyre.pop("lidar", None)
+            if lidar:  # medida del LiDAR del iPhone hecha en la misma toma (JSON)
+                try:
+                    tyre["lidar"] = json.loads(lidar)
+                except json.JSONDecodeError:
+                    pass
+            background.add_task(tread_job, inspection_id, position, tyre["tread_photo"])
 
         # Entrada manual: solo para pruebas y para el script de corrección (la app no la usa)
         if code:
@@ -433,6 +444,8 @@ def upload_tyre(
         if zones:
             tyre["tread_mm"] = {**tyre.get("tread_mm", {}), **zones}
             tyre["tread_source"] = "manual"
+            tyre["tread_status"] = "done"
+            tyre.pop("tread_error", None)
 
         update_status(tyre)
         insp["tyres"][position] = tyre
@@ -476,6 +489,76 @@ def sidewall_job(inspection_id: str, position: str, photo_url: str) -> None:
 def update_status(tyre: dict) -> None:
     mm = [v for v in (tyre.get("tread_mm") or {}).values() if v is not None]
     tyre["status"] = tread_status(min(mm)) if mm else None
+
+
+def tread_job(inspection_id: str, position: str, photo_url: str) -> None:
+    """Estima la profundidad del dibujo (N3) con IA fuera del cerrojo y actualiza el semáforo."""
+    lidar = None
+    try:
+        tyre0 = load(inspection_id)["tyres"].get(position) or {}
+        lidar = tyre0.get("lidar")
+        # La medida del neumático (205/55 R16) da escala real y el máximo posible de profundidad
+        result, error = ai_vision.estimate_tread(photo_path(photo_url), lidar=lidar, size=tyre0.get("sidewall")), None
+    except ai_vision.VisionError as e:
+        result, error = None, str(e)
+    except Exception as e:
+        result, error = None, f"Error inesperado al medir la banda: {e}"
+    # Plan B: sin IA (cuota agotada, saturada...), vale la medida del LiDAR si es fiable
+    if result is None and lidar and lidar.get("confidence") in ("alta", "media"):
+        z = lidar.get("zones_mm") or {}
+        if all(isinstance(z.get(k), (int, float)) for k in ("inner", "center", "outer")):
+            result = {"mm": {k: round(float(z[k]), 1) for k in ("inner", "center", "outer")},
+                      "source": "lidar", "reference": f"LiDAR del iPhone (confianza {lidar['confidence']})",
+                      "notes": f"Sin IA ({error}); medida solo con el relieve del LiDAR"}
+            error = None
+    with LOCK:
+        try:
+            insp = load(inspection_id)
+        except HTTPException:
+            return
+        tyre = insp["tyres"].get(position) or {}
+        if tyre.get("tread_photo") != photo_url:
+            return
+        if result is not None:
+            tyre["tread_mm"] = result["mm"]
+            tyre.pop("tread_twi_photo", None)
+            if result.get("twi"):  # foto con los puntos del testigo marcados, para comprobarlo
+                dest = photo_path(photo_url).with_name(f"{position}_tread_twi.jpg")
+                if ai_vision.draw_twi(photo_path(photo_url), result["twi"], dest):
+                    tyre["tread_twi_photo"] = f"/files/{inspection_id}/{dest.name}"
+                tyre["tread_twi"] = result["twi"]
+            if result.get("scale_mm_per_px"):
+                tyre["tread_scale_mm_per_px"] = result["scale_mm_per_px"]
+            tyre["tread_source"] = result.get("source", "ia_estimate")
+            if result.get("reference"):
+                tyre["tread_reference"] = result["reference"]
+            if result.get("notes"):
+                tyre["tread_notes"] = result["notes"]
+        if error:
+            tyre["tread_error"] = error
+        else:
+            tyre.pop("tread_error", None)
+        tyre["tread_status"] = "error" if error else "done"
+        update_status(tyre)
+        insp["tyres"][position] = tyre
+        save(insp)
+
+
+@app.post("/api/inspections/{inspection_id}/tyres/{position}/analyze-tread")
+def reanalyze_tread(inspection_id: str, position: str, background: BackgroundTasks):
+    """Vuelve a medir la profundidad de una foto de banda ya subida (en segundo plano)."""
+    if position not in POSITIONS:
+        raise HTTPException(400, f"Posición no válida. Usa una de: {', '.join(POSITIONS)}")
+    with LOCK:
+        insp = load(inspection_id)
+        tyre = insp["tyres"].get(position)
+        if not tyre or not tyre.get("tread_photo"):
+            raise HTTPException(404, "Esta rueda no tiene foto de la banda")
+        tyre["tread_status"] = "analyzing"
+        tyre.pop("tread_error", None)
+        save(insp)
+    background.add_task(tread_job, inspection_id, position, tyre["tread_photo"])
+    return insp
 
 
 @app.post("/api/inspections/{inspection_id}/tyres/{position}/analyze")
