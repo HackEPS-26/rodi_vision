@@ -1027,6 +1027,77 @@ def get_report(inspection_id: str, request: Request):
     return report
 
 
+@app.get("/api/inspections/{inspection_id}/ficha.txt")
+def get_ficha_txt(inspection_id: str):
+    """Genera la ficha de entrada en formato .txt (estilo Rodi) con neumáticos y desperfectos."""
+    insp = load(inspection_id)
+    report = build_report(insp)
+    with db() as c:
+        row = c.execute("SELECT * FROM vehicles WHERE plate = ?", (insp["plate"],)).fetchone()
+    v = dict(row) if row else {}
+    veh_name = " ".join(x for x in (v.get("brand"), v.get("model"), v.get("year")) if x) or "No especificado"
+    if v.get("color"):
+        veh_name += f" ({v['color']})"
+    damages = [d for d in (insp.get("damages") or []) if d.get("status") != "dismissed"]
+    va = insp.get("video_analysis") or {}
+    video_name = Path(insp["video"]).name if insp.get("video") else "inspección móvil"
+
+    lines = [
+        "FICHA DE ENTRADA - DESPERFECTOS DETECTADOS",
+        f"Vehículo: {veh_name}",
+        f"Matrícula: {insp['plate']}",
+        f"Fecha: {insp['created_at']}",
+        f"Fuente: {'vídeo 360° (' + video_name + ')' if insp.get('video') else 'fotos en taller'}",
+        "",
+        "NEUMÁTICOS:",
+    ]
+    for pos, t in report.get("tyres", {}).items():
+        if t.get("measured"):
+            mm = t["tread_mm"]
+            lines.append(
+                f"- {t['label']}: Int {mm.get('inner', '—')} / Cen {mm.get('center', '—')} / "
+                f"Ext {mm.get('outer', '—')} mm -> {t['status_label']}"
+                + (f" ({t['size_full']})" if t.get("size_full") else "")
+            )
+        else:
+            lines.append(f"- {t['label']}: Pendiente de medir")
+
+    lines += [
+        "",
+        "#  | Zona | Desperfecto | Seguridad | Dónde se ve",
+        "---|------|-------------|-----------|------------",
+    ]
+    if damages:
+        for d in damages:
+            zone = d.get("part") or d.get("zone_label") or "General"
+            desc = d.get("type_label") or "Desperfecto"
+            if d.get("note"):
+                desc += f": {d['note']}"
+            conf = d.get("confidence") or ("Media" if d.get("status") == "review" else "Alta")
+            where = d.get("timestamp") or d.get("time_range") or "-"
+            lines.append(f"{d.get('id', '-')}  | {zone} | {desc} | {conf} | {where}")
+    else:
+        lines.append("-  | Sin desperfectos detectados | - | - | -")
+
+    lines += ["", "Notas:"]
+    if report.get("headline"):
+        lines.append(f"- Resumen neumáticos: {report['headline']}")
+    for rec in report.get("extra") or []:
+        lines.append(f"- {rec}")
+    if va.get("clean_zones"):
+        lines.append(f"- Sin daños apreciables en: {', '.join(va['clean_zones']).lower()}.")
+    if va.get("notes"):
+        lines.append(f"- {va['notes']}")
+
+    content = "\n".join(lines) + "\n"
+    fname = f"ficha_{insp['plate']}_{inspection_id}.txt"
+    return Response(
+        content,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
 @app.get("/api/inspections/{inspection_id}/qr.svg")
 def report_qr(inspection_id: str, request: Request):
     load(inspection_id)  # 404 si no existe

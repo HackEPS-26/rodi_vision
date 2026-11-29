@@ -89,10 +89,29 @@
   .dd .t p { margin: 4px 0 0; font-size: .9rem; }
   .dd .t .st { font-size: .86rem; }
   @media (min-width: 640px) { .dd { grid-template-columns: 180px minmax(0, 1fr) 220px; } .dd .t { grid-column: auto; } }
-  .sign .obs { border-bottom: 1px solid var(--line); height: 56px; font-size: .78rem; color: var(--muted); margin: 8px 0 14px; }
-  .sigs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .sigs div { border: 1px solid var(--line); border-radius: 10px; padding: 10px; height: 120px; font-weight: 700; font-size: .85rem; display: flex; flex-direction: column; }
-  .sigs span { font-weight: 500; color: var(--muted); font-size: .76rem; }
+  .sign .check-row { margin: 6px 0; font-size: .92rem; }
+  .sign .obs-lbl { font-size: .8rem; font-weight: 700; color: var(--muted); margin: 14px 0 4px; }
+  .sign .obs-lines { margin-bottom: 18px; }
+  .sign .obs-lines span { display: block; height: 24px; border-bottom: 1px solid #d4d3ce; }
+  .sigs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .sigbox { border: 1px solid #d4d3ce; border-radius: 6px; overflow: hidden; }
+  .sigbox .sigh { background: #f3f3f1; padding: 7px 10px; font-weight: 700; font-size: .84rem; border-bottom: 1px solid #d4d3ce; }
+  .sigbox .sigf { padding: 6px 10px 18px; font-size: .76rem; color: var(--muted); border-bottom: 1px solid #e4e3de; }
+  .sigbox .sigf.tall { padding-bottom: 62px; border-bottom: 0; }
+
+  /* ---------- Ficha formal estilo PDF de Rodi (visible en impresión) ---------- */
+  .print-only { display: none; }
+  .pdf-top { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 8px; border-bottom: 1px solid #d4d3ce; margin-bottom: 18px; font-size: .8rem; }
+  .pdf-top b { font-size: .9rem; letter-spacing: .04em; color: var(--ink); }
+  .pdf-top span { color: var(--muted); }
+  .pdf-title { margin: 0 0 2px; font-size: 1.65rem; font-weight: 800; color: var(--ink); }
+  .pdf-sub { margin: 0 0 18px; font-size: .95rem; color: var(--muted); }
+  .pdf-meta { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: .88rem; }
+  .pdf-meta td { padding: 7px 6px; border-bottom: 1px solid #e4e3de; }
+  .pdf-meta td.k { color: var(--muted); width: 16%; font-weight: 600; }
+  .pdf-meta td.v { color: var(--ink); width: 34%; font-weight: 600; }
+  .pdf-meta td.v.blank { color: #bbb; font-weight: 400; }
+
   @media print { .dd, .sign { break-inside: avoid; } }
 
   /* ---------- Esperando a la IA ---------- */
@@ -186,12 +205,17 @@
   .error { text-align: center; padding: 80px 20px; color: var(--muted); }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--charcoal); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: .9rem; }
 
+  @page { margin: 14mm 14mm 16mm; }
   @media print {
-    body { background: #fff; }
-    header { padding-bottom: 18px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    main { margin-top: 12px; }
+    body { background: #fff; font-size: 13px; }
+    header { display: none !important; }
+    .print-only { display: block !important; }
+    main { max-width: none; margin: 0; padding: 0; gap: 12px; }
     .car3d-card, .actions, .toast { display: none !important; }
-    .card, .fact { box-shadow: none; border: 1px solid var(--line); break-inside: avoid; }
+    .card, .fact { box-shadow: none; border: 1px solid #e4e3de; border-radius: 8px; padding: 14px; break-inside: avoid; }
+    #desperfectos { break-before: page; border: 0; padding: 0; }
+    #conformidad { break-before: page; border: 0; padding: 0; }
+    footer { border-top: 1px solid #d4d3ce; margin-top: 16px; padding-top: 8px; text-align: left; }
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
 </style>
@@ -211,6 +235,7 @@
 <script>
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const mm = (n) => (n == null ? "—" : Number(n).toFixed(1).replace(".", ","));
+const fmtKm = (km) => (km == null ? null : km <= 0 ? "0 km (límite legal)" : `≈ ${Number(km).toLocaleString("es-ES")} km`);
 const st = (s) => "st-" + (s || "none");
 const POS = ["front_left", "front_right", "rear_left", "rear_right"];
 const POS_SHORT = { front_left: "Del. izquierda", front_right: "Del. derecha", rear_left: "Tras. izquierda", rear_right: "Tras. derecha" };
@@ -235,6 +260,7 @@ function tyreCard(t, photo) {
     t.tyre_name && `Neumático <b>${esc(t.tyre_name)}</b>`,
     t.size_full && `Medida <b>${esc(t.size_full)}</b>`,
     t.dot && `Fabricado <b>${esc(t.dot)}</b> (${t.age_years} años)`,
+    t.estimated_km != null && `Vida útil restante <b>${esc(fmtKm(t.estimated_km))}</b>`,
   ].filter(Boolean);
   const body = t.measured
     ? `<div class="zones">${zones.map(([k, l]) => {
@@ -311,11 +337,23 @@ async function main() {
   const facts = [
     ["Medida", sizes.length ? sizes.join(" · ") : "—", names.length ? names.join(" · ") : sizes.length > 1 ? "distinta delante y detrás" : sizes.length ? "las 4 ruedas" : "sin leer"],
     ["Antigüedad", ages.length ? `${Math.max(...ages)} años` : "—", firstDot ? firstDot.dot : "DOT no leído"],
-    ["Dibujo mínimo", minMm != null ? `${mm(minMm)} mm` : "Pendiente", "mínimo legal 1,6 mm"],
+    ["Dibujo mínimo", minMm != null ? `${mm(minMm)} mm` : "Pendiente", r.min_estimated_km != null ? `${fmtKm(r.min_estimated_km)} hasta 1,6 mm` : "mínimo legal 1,6 mm"],
     ["Ruedas revisadas", `${measured.length} de 4`, `${Object.keys(P.tread || {}).length} fotos de banda`],
   ];
 
+  const dStr = d.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric" });
   el.innerHTML = `
+    <section class="print-only">
+      <div class="pdf-top"><b>RODI MOTOR SERVICES</b><span>Informe de inspección de entrada · ${esc(r.plate)}</span></div>
+      <h1 class="pdf-title">Informe de estado del vehículo</h1>
+      <p class="pdf-sub">Revisión exterior y de neumáticos a la entrada en taller</p>
+      <table class="pdf-meta">
+        <tr><td class="k">Matrícula</td><td class="v">${esc(r.plate)}</td><td class="k">Fecha del informe</td><td class="v">${esc(dStr)}</td></tr>
+        <tr><td class="k">Vehículo</td><td class="v">${esc(name || "—")}${v.year ? ` (${esc(v.year)})` : ""}</td><td class="k">Nº de orden</td><td class="v blank">_______________________</td></tr>
+        <tr><td class="k">Color</td><td class="v">${esc(v.color || "—")}</td><td class="k">Kilómetros</td><td class="v blank">_______________________</td></tr>
+        <tr><td class="k">Cliente</td><td class="v blank">_______________________</td><td class="k">Centro</td><td class="v blank">_______________________</td></tr>
+      </table>
+    </section>
     <section class="card car3d-card"><div id="car3d"></div></section>
 
     <section class="card verdict ${st(r.status)}">
@@ -374,8 +412,35 @@ async function main() {
       <p class="muted" style="margin:12px 0 0;font-size:.86rem">Un neumático nuevo tiene unos 8 mm de dibujo. Se mide en tres zonas porque un desgaste desigual indica problemas de alineación o de presión. A partir de 6 años conviene revisar la goma aunque tenga dibujo, y a partir de 10, cambiarla.</p>
     </section>
 
+    <section class="card sign" id="conformidad">
+      <div class="print-only pdf-top"><b>RODI MOTOR SERVICES</b><span>Informe de inspección de entrada · ${esc(r.plate)}</span></div>
+      <h2>Conformidad del cliente</h2>
+      <p class="muted" style="font-size:.88rem;margin:0 0 12px">El cliente declara haber revisado el vehículo junto al personal de Rodi Motor Services y está conforme con el estado descrito en este informe a la entrada en taller. Cualquier desperfecto no recogido aquí deberá indicarse en el apartado de observaciones antes de firmar.</p>
+      <div class="check-row">☐ &nbsp;Conforme con el informe</div>
+      <div class="check-row">☐ &nbsp;Conforme con observaciones (indicadas abajo)</div>
+      <div class="obs-lbl">Observaciones</div>
+      <div class="obs-lines"><span></span><span></span><span></span><span></span></div>
+      <div class="sigs">
+        <div class="sigbox">
+          <div class="sigh">Cliente</div>
+          <div class="sigf">Nombre y apellidos</div>
+          <div class="sigf">DNI / NIE</div>
+          <div class="sigf">Fecha</div>
+          <div class="sigf tall">Firma</div>
+        </div>
+        <div class="sigbox">
+          <div class="sigh">Recepción · Rodi Motor Services</div>
+          <div class="sigf">Nombre y apellidos</div>
+          <div class="sigf">DNI / NIE</div>
+          <div class="sigf">Fecha</div>
+          <div class="sigf tall">Firma</div>
+        </div>
+      </div>
+    </section>
+
     <div class="actions">
       <button class="btn primary" id="pdf">Guardar como PDF</button>
+      <a class="btn dark" id="txt" style="text-align:center;text-decoration:none" href="/api/inspections/${encodeURIComponent(r.inspection_id)}/ficha.txt" download>Descargar ficha (.txt)</a>
       <button class="btn dark" id="share">Compartir informe</button>
     </div>
     <footer><b>Rodi Motor Services</b> · Revisión realizada con Rodi Vision<br>Ref. ${esc(r.inspection_id)} · ${d.toLocaleDateString("es-ES")}</footer>`;
@@ -422,14 +487,7 @@ function bodywork(r) {
         <p class="st">Estado: ${state(d)}</p>
         <small class="muted">Izquierda: vista general. Derecha: ampliación de la zona.</small></div>
     </div>`).join("")}
-  </section>` : ""}
-  <section class="card sign" id="conformidad">
-    <h2>Conformidad del cliente</h2>
-    <p class="muted" style="font-size:.88rem;margin:0 0 10px">El cliente declara haber revisado el vehículo junto al personal de Rodi Motor Services y está conforme con el estado descrito en este informe a la entrada en taller. Cualquier desperfecto no recogido aquí deberá indicarse en observaciones antes de firmar.</p>
-    <p style="margin:4px 0">☐ Conforme con el informe &nbsp;&nbsp; ☐ Conforme con observaciones</p>
-    <div class="obs">Observaciones</div>
-    <div class="sigs"><div>Cliente<span>Nombre, DNI y firma</span></div><div>Recepción · Rodi Motor Services<span>Nombre, DNI y firma</span></div></div>
-  </section>`;
+  </section>` : ""}`;
 }
 const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
 main();

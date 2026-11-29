@@ -24,16 +24,26 @@ STATUS_LABEL = {"ok": "Correcto", "plan": "Planificar", "change": "Cambiar", "il
 SEVERITY = {None: 0, "ok": 1, "plan": 2, "change": 3, "illegal": 4}
 
 # Umbrales del diagnóstico (mm). Ajustables con la gente de Rodi.
-EDGE_WEAR_DIFF = 1.0      # un borde gastado X mm más que el otro -> alineación
-PRESSURE_DIFF = 0.8       # centro vs bordes -> presión
+EDGE_WEAR_DIFF = 0.5      # diferencia notable entre zonas -> alineación / dirección
+PRESSURE_DIFF = 0.5       # centro vs bordes -> presión
 SIDE_DIFF_WARN = 1.5      # diferencia izquierda/derecha en el mismo eje
 AGE_REVIEW = 6            # años: revisar
 AGE_REPLACE = 10          # años: cambiar aunque tenga dibujo
+LEGAL_MIN_MM = 1.6        # límite legal (mm)
+KM_PER_MM = 6000          # estimación orientativa (~38.000 km entre 8,0 mm y 1,6 mm)
 
 
 def mm_es(v: float) -> str:
     """2.2 -> '2,2' (formato español)."""
     return f"{v:.1f}".replace(".", ",")
+
+
+def estimated_km_left(min_mm: Optional[float]) -> Optional[int]:
+    """Traduce la profundidad mínima (mm) a km orientativos restantes hasta el mínimo legal (1,6 mm)."""
+    if min_mm is None:
+        return None
+    usable = max(0.0, float(min_mm) - LEGAL_MIN_MM)
+    return int(round((usable * KM_PER_MM) / 500.0) * 500)
 
 
 def wear_pattern(mm: dict) -> Optional[dict]:
@@ -42,17 +52,20 @@ def wear_pattern(mm: dict) -> Optional[dict]:
         return None
     i, c, o = mm["inner"], mm["center"], mm["outer"]
     if o - i >= EDGE_WEAR_DIFF and i <= c:
-        return {"code": "inner_wear", "title": "Más desgaste en el interior",
-                "advice": "Revisar la alineación (caída o convergencia)."}
+        return {"code": "inner_wear", "title": "Desgaste desproporcionado en el interior",
+                "advice": "La dirección/alineación del vehículo puede estar desajustada (caída o convergencia)."}
     if i - o >= EDGE_WEAR_DIFF and o <= c:
-        return {"code": "outer_wear", "title": "Más desgaste en el exterior",
-                "advice": "Revisar la alineación (caída o convergencia)."}
+        return {"code": "outer_wear", "title": "Desgaste desproporcionado en el exterior",
+                "advice": "La dirección/alineación del vehículo puede estar desajustada (caída o convergencia)."}
     if min(i, o) - c >= PRESSURE_DIFF:
         return {"code": "center_wear", "title": "Más desgaste en el centro",
                 "advice": "Suele indicar presión demasiado alta. Revisar la presión de inflado."}
     if c - max(i, o) >= PRESSURE_DIFF:
         return {"code": "edges_wear", "title": "Más desgaste en los dos bordes",
                 "advice": "Suele indicar presión demasiado baja. Revisar la presión de inflado."}
+    if max(i, c, o) - min(i, c, o) >= EDGE_WEAR_DIFF:
+        return {"code": "uneven_wear", "title": "Desgaste irregular entre zonas",
+                "advice": "Diferencia notable entre interior, centro y exterior: revisar la dirección/alineación y las presiones."}
     return {"code": "even", "title": "Desgaste uniforme", "advice": None}
 
 
@@ -89,6 +102,7 @@ def tyre_report(position: str, tyre: dict) -> dict:
         "photo": bool(tyre.get("tread_photo")),
         "tread_mm": mm,
         "min_mm": min_mm,
+        "estimated_km": estimated_km_left(min_mm),
         "status": status,
         "status_label": STATUS_LABEL.get(status, "Profundidad pendiente"),
         "pattern": pattern,
@@ -145,7 +159,7 @@ def build_report(inspection: dict) -> dict:
 
     actions = [a["action"] for a in axles if a["action"]]
     alignment = sorted({t["label"].lower() for t in tyres.values()
-                        if t["pattern"] and t["pattern"]["code"] in ("inner_wear", "outer_wear")})
+                        if t["pattern"] and t["pattern"]["code"] in ("inner_wear", "outer_wear", "uneven_wear")})
     pressure = any(t["pattern"] and t["pattern"]["code"] in ("center_wear", "edges_wear") for t in tyres.values())
 
     if measured == 0:
@@ -172,7 +186,7 @@ def build_report(inspection: dict) -> dict:
     if combos:
         extra.append(("Neumáticos: " if len(combos) == 1 else "Neumáticos (distintos): ") + " | ".join(combos))
     if alignment:
-        extra.append("Revisar la alineación (desgaste irregular en " + ", ".join(alignment) + ").")
+        extra.append("Posible problema de dirección/alineación: desgaste irregular en " + ", ".join(alignment) + ".")
     if pressure:
         extra.append("Revisar las presiones de inflado.")
     if 0 < measured < 4:
@@ -184,6 +198,7 @@ def build_report(inspection: dict) -> dict:
         extra.append(f"Carrocería: {len(damages)} daño{'s' if len(damages) != 1 else ''} a la entrada"
                      + (f" ({review} por confirmar)" if review else "") + ".")
 
+    kms = [t["estimated_km"] for t in tyres.values() if t["estimated_km"] is not None]
     return {
         "inspection_id": inspection["id"],
         "plate": inspection["plate"],
@@ -195,4 +210,5 @@ def build_report(inspection: dict) -> dict:
         "axles": axles,
         "tyres": tyres,
         "measured": measured,
+        "min_estimated_km": min(kms) if kms else None,
     }
