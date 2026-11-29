@@ -323,3 +323,5 @@ h2 { margin: 6px 0 0; font-size: 1.05rem; color: var(--muted); text-transform: u
   border: 3px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 .proc-list .pt-done i { animation: none; border: 0; background: var(--ok); color: #fff; }
 .proc-list .pt-error i { animation: none; border: 0; background: var(--change); color: #fff; }
+.actionbar .two { flex: 1; max-width: 528px; }
+.actionbar .two .btn { max-width: none; }

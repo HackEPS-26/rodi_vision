@@ -177,12 +177,13 @@ export default function App() {
     setJustFinished(finished);
     go("inspection");
   };
-  const startWith = (insp) => {
+  // step: "sizes" para corregir una inspección ya terminada (repetir la foto de la medida, etc.)
+  const startWith = (insp, step) => {
     setInspection(insp);
     rememberInspection(insp); // si la app se cierra, se puede continuar desde el inicio
     setVehicle(null);
     api.lookup(insp.plate, false).then((r) => setVehicle(r.known), () => {});
-    go(sizeOf(insp, "all") ? "wear" : "sizes");
+    go(step || (sizeOf(insp, "all") ? "wear" : "sizes"));
   };
   const resume = async (id) => {
     try {
@@ -703,9 +704,14 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
           height={220}
         />
         <ActionBar>
-          <button className="btn primary" onClick={onNew}>
-            Empezar otra inspección
-          </button>
+          <div className="two">
+            <button className="btn outline" onClick={() => onContinue(insp, "sizes")}>
+              ✎ Corregir fotos
+            </button>
+            <button className="btn primary" onClick={onNew}>
+              Otra inspección
+            </button>
+          </div>
         </ActionBar>
       </div>
     );
@@ -769,9 +775,14 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
 
       <ActionBar>
         {finished ? (
-          <button className="btn primary" onClick={onNew}>
-            Nueva inspección
-          </button>
+          <div className="two">
+            <button className="btn outline" onClick={() => onContinue(insp, "sizes")}>
+              ✎ Corregir fotos
+            </button>
+            <button className="btn primary" onClick={onNew}>
+              Nueva inspección
+            </button>
+          </div>
         ) : (
           <button className="btn primary" onClick={() => onContinue(insp)}>
             Continuar inspección
