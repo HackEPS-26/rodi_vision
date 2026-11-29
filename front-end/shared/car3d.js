@@ -9,6 +9,7 @@
  *   car.setScanning(true);          // haz de luz recorriendo el coche
  *   car.setSizeLabel("205/55 R16"); // etiqueta flotante
  *   car.setDamages([{ zone: "front_right", label: "Rayada" }]);
+ *   car.setDamages([{ viewer: { x: 0.5, y: 0.25, z: 0.96 }, number: 1, label: "Rayada", status: "review" }]);
  *   car.dispose();
  */
 import * as THREE from "three";
@@ -58,6 +59,10 @@ function injectCss() {
     box-shadow: 0 0 22px rgba(255,200,0,.45); }
   .car3d-pin { width: 14px; height: 14px; border-radius: 50%; background: #ff4d5e; border: 2px solid #fff;
     box-shadow: 0 0 0 4px rgba(255,77,94,.35), 0 0 16px #ff4d5e; animation: car3dPulse 1.6s infinite; }
+  .car3d-pin.num { width: 20px; height: 20px; background: #ffc800; border-color: #1d1f24;
+    box-shadow: 0 0 0 4px rgba(255,200,0,.35), 0 0 16px #ffc800; animation-name: car3dPulseY; }
+  .car3d-pin.num.review { background: #fff; border-style: dashed; }
+  .car3d-pin i { display: block; font: 800 11px/16px system-ui, sans-serif; font-style: normal; color: #1d1f24; text-align: center; }
   .car3d-pin span { position: absolute; left: 18px; top: -4px; font: 600 11px/1.2 system-ui, sans-serif; color: #fff;
     background: rgba(22,23,26,.85); padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
   .car3d-credit { position: absolute; right: 8px; bottom: 6px; left: 8px; text-align: right; font: 500 9px/1.25 system-ui, sans-serif;
@@ -67,6 +72,7 @@ function injectCss() {
   .car3d-hud i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ffc800;
     margin-right: 6px; box-shadow: 0 0 8px #ffc800; animation: car3dBlink 1s infinite; }
   @keyframes car3dPulse { 50% { box-shadow: 0 0 0 9px rgba(255,77,94,0), 0 0 22px #ff4d5e; } }
+  @keyframes car3dPulseY { 50% { box-shadow: 0 0 0 9px rgba(255,200,0,0), 0 0 22px #ffc800; } }
   @keyframes car3dBlink { 50% { opacity: .2; } }
   @media (prefers-reduced-motion: reduce) { .car3d-pin, .car3d-hud i { animation: none; } }`;
   document.head.appendChild(css);
@@ -365,6 +371,8 @@ export function createCarViewer(container, options = {}) {
     wrap.add(car);
     let size = new THREE.Box3().setFromObject(wrap).getSize(new THREE.Vector3());
     if (custom && size.x > size.z * 1.15) car.rotation.y = Math.PI / 2; // modelos que miran hacia X
+    wrap.updateMatrixWorld(true);
+    const placedWheels = custom ? fixCentralWheels(wrap, car) : null;
     size = new THREE.Box3().setFromObject(wrap).getSize(new THREE.Vector3());
     wrap.scale.setScalar(2.6 / Math.max(size.z, size.x));
     const box2 = new THREE.Box3().setFromObject(wrap);
@@ -380,7 +388,7 @@ export function createCarViewer(container, options = {}) {
     const faces = countFaces(car);
     // Aristas solo en modelos sencillos: en los reales (densos) salen como manchas
     const edgeAngle = custom ? (faces > 20_000 ? null : 40) : 28;
-    const wheelGroups = custom ? findWheelMeshes(car) : kenneyWheels(car);
+    const wheelGroups = custom ? placedWheels || findWheelMeshes(car) : kenneyWheels(car);
     const wheelMeshes = new Set(Object.values(wheelGroups).flat().flatMap((o) => meshesOf(o)));
 
     // Carrocería holográfica (todo lo que no es rueda)
@@ -450,6 +458,71 @@ export function createCarViewer(container, options = {}) {
   // Modelos reales: buscar piezas cuyo nombre parezca una rueda y repartirlas por cuadrante
   const WHEEL_RE = /wheel|tire|tyre|rim\b|rims|rueda|llanta|neum|reifen|felge|roue|pneu|ruota/i;
   const NOT_WHEEL_RE = /steer|volante|lenkrad|spare|repuesto|arch|well|cover|logo|badge/i;
+  function pickWheelObjects(car) {
+    const picked = [];
+    car.traverse((o) => {
+      if (!o.name || !WHEEL_RE.test(o.name) || NOT_WHEEL_RE.test(o.name)) return;
+      let p = o.parent, nested = false;
+      while (p && p !== car) {
+        if (picked.includes(p)) nested = true;
+        p = p.parent;
+      }
+      if (!nested && meshesOf(o).length) picked.push(o);
+    });
+    return picked;
+  }
+
+  // Modelos sacados de videojuegos: la rueda está una sola vez en el centro del coche y el juego
+  // la copia a las 4 posiciones. Aquí hacemos lo mismo: 4 copias en los ejes delantero y trasero.
+  function fixCentralWheels(wrap, car) {
+    const picked = pickWheelObjects(car);
+    if (!picked.length) return null;
+    const wheelSet = new Set(picked.flatMap((o) => meshesOf(o)));
+    const bodyBox = new THREE.Box3();
+    car.traverse((o) => o.isMesh && !wheelSet.has(o) && bodyBox.expandByObject(o));
+    const wheelBox = new THREE.Box3();
+    picked.forEach((o) => wheelBox.expandByObject(o));
+    if (bodyBox.isEmpty() || wheelBox.isEmpty()) return null;
+    const bs = bodyBox.getSize(new THREE.Vector3()), bc = bodyBox.getCenter(new THREE.Vector3());
+    const ws = wheelBox.getSize(new THREE.Vector3()), wc = wheelBox.getCenter(new THREE.Vector3());
+    // ¿Todas las ruedas juntas en el centro? (en un coche normal ocupan casi todo el largo)
+    const central = ws.z < bs.z * 0.4 && Math.abs(wc.z - bc.z) < bs.z * 0.25 && Math.abs(wc.x - bc.x) < bs.x * 0.25;
+    if (!central) return null;
+
+    const radius = Math.max(ws.y, ws.z) / 2;
+    const width = Math.min(ws.x, bs.x * 0.35);
+    // Altura del eje: en estos modelos la rueda suele estar a ras de suelo, así que se calcula a partir
+    // de los bajos de la carrocería (en un turismo el eje queda ~0,6 radios por encima de los bajos)
+    const axleY = bodyBox.min.y + radius * 0.62;
+    const L = bs.z;
+    const spots = {
+      front_left: new THREE.Vector3(bc.x + bs.x / 2 - width / 2 - bs.x * 0.02, axleY, bodyBox.max.z - L * 0.19),
+      front_right: new THREE.Vector3(bc.x - bs.x / 2 + width / 2 + bs.x * 0.02, axleY, bodyBox.max.z - L * 0.19),
+      rear_left: new THREE.Vector3(bc.x + bs.x / 2 - width / 2 - bs.x * 0.02, axleY, bodyBox.min.z + L * 0.2),
+      rear_right: new THREE.Vector3(bc.x - bs.x / 2 + width / 2 + bs.x * 0.02, axleY, bodyBox.min.z + L * 0.2),
+    };
+
+    // Pivote en el centro de la rueda con todas sus piezas colgando (mantienen su posición en el mundo)
+    const pivot = new THREE.Group();
+    wrap.add(pivot);
+    pivot.position.copy(wrap.worldToLocal(wc.clone()));
+    wrap.updateMatrixWorld(true);
+    picked.forEach((o) => pivot.attach(o));
+
+    const out = {};
+    for (const [pos, spot] of Object.entries(spots)) {
+      const w = pos === "front_left" ? pivot : pivot.clone(true);
+      if (w !== pivot) wrap.add(w);
+      w.position.copy(wrap.worldToLocal(spot.clone()));
+      // Si la rueda original mira hacia la izquierda, girar las del lado derecho (y al revés)
+      const originallyLeft = wc.x >= bc.x;
+      w.rotation.y = pos.endsWith("left") === originallyLeft ? 0 : Math.PI;
+      out[pos] = [w];
+    }
+    wrap.updateMatrixWorld(true);
+    return out;
+  }
+
   function findWheelMeshes(car) {
     const picked = [];
     car.traverse((o) => {
@@ -555,10 +628,16 @@ export function createCarViewer(container, options = {}) {
     if (!state.car) return;
     const halfX = 0.62, halfZ = (state.zMax - state.zMin) / 2, h = state.height || 1;
     for (const dmg of state.damages) {
-      const v = dmg.zone ? ZONES[dmg.zone] : [dmg.x || 0, dmg.y || 0.5, dmg.z || 0];
+      // viewer: coordenadas del análisis de vídeo (N5); zone: zona con nombre; o x/y/z sueltos
+      const p = dmg.viewer;
+      const v = p ? [p.x || 0, p.y ?? 0.5, p.z || 0] : dmg.zone && ZONES[dmg.zone] ? ZONES[dmg.zone] : dmg.zone ? null : [dmg.x || 0, dmg.y || 0.5, dmg.z || 0];
       if (!v) continue;
-      const pin = makeTag("car3d-pin", dmg.label ? `<span>${String(dmg.label).replace(/</g, "&lt;")}</span>` : "");
-      pin.position.set(v[0] * halfX, v[1] * h, v[2] * halfZ);
+      const esc = (t) => String(t).replace(/</g, "&lt;");
+      const num = dmg.number != null ? `<i>${esc(dmg.number)}</i>` : "";
+      const pin = makeTag(`car3d-pin${dmg.number != null ? " num" : ""}${dmg.status === "review" ? " review" : ""}`,
+        num + (dmg.label ? `<span>${esc(dmg.label)}</span>` : ""));
+      const zc = (state.zMax + state.zMin) / 2;
+      pin.position.set(v[0] * halfX, v[1] * h, zc + v[2] * halfZ);
       scene.add(pin);
       state.damagePins.push(pin);
     }
@@ -716,4 +795,11 @@ export function wheelsFromReport(report) {
 export function sizeFromReport(report) {
   const sizes = [...new Set(Object.values((report && report.tyres) || {}).map((t) => t.size_full).filter(Boolean))];
   return sizes.length ? sizes.join(" · ") : null;
+}
+
+/** Daños del vídeo de 360° (N5) -> marcadores numerados del visor. Sin texto: el número enlaza con la lista. */
+export function damagesFromReport(report, withLabels = false) {
+  return ((report && report.damages) || [])
+    .filter((d) => d.status !== "dismissed" && (d.viewer || d.zone))
+    .map((d) => ({ viewer: d.viewer, zone: d.viewer ? undefined : d.zone, number: d.id, status: d.status, label: withLabels ? d.type_label : undefined }));
 }

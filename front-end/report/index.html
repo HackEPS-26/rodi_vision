@@ -4,192 +4,360 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#26282d">
-<title>Informe de neumáticos</title>
+<title>Informe de revisión · Rodi</title>
 <script type="importmap">
 { "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
 </script>
 <script type="module">
-  // Coche 3D holográfico (shared/car3d.js). main() lo pinta cuando el informe ha cargado.
-  import { createCarViewer, sizeFromReport, wheelsFromReport } from "/shared/car3d.js";
+  // Coche 3D (shared/car3d.js). main() lo pinta cuando el informe ha cargado.
+  import { createCarViewer, damagesFromReport, sizeFromReport, wheelsFromReport } from "/shared/car3d.js";
   window.renderCar3D = (el, r) => {
     const v = r.vehicle || {}, m = v.model3d && v.model3d.status === "ready" ? v.model3d : null;
-    const car = createCarViewer(el, { body: v.body_type, modelUrl: m && m.url, credit: m && m.credit, color: v.color_hex, hud: "Rodi Vision · " + r.plate });
+    const car = createCarViewer(el, { body: v.body_type, modelUrl: m && m.url, credit: m && m.credit, hud: r.plate });
     car.setWheels(wheelsFromReport(r));
     car.setSizeLabel(sizeFromReport(r));
+    car.setDamages(damagesFromReport(r));
     return car;
   };
   window.dispatchEvent(new Event("car3d-ready"));
 </script>
 <style>
   :root {
-    --bg: #f4f4f2; --panel: #fff; --line: #e2e1dc; --fg: #1d1f24; --muted: #6b6e76; --dark: #26282d; --accent: #f2b705;
-    --ok: #2e8b4a; --plan: #d9a800; --change: #e07b24; --illegal: #c9392f; --none: #b9bbc0;
-    --ok-soft: #e1f3e6; --plan-soft: #fff4cc; --change-soft: #fde9d8; --illegal-soft: #fbe1df; --none-soft: #eeeeec;
+    --bg: #f1f1ee; --card: #ffffff; --line: #e4e3de; --ink: #1d1f24; --muted: #6b6e76;
+    --charcoal: #26282d; --charcoal-2: #33363c; --yellow: #ffc800; --yellow-ink: #6b5300;
+    --ok: #23935a; --plan: #c99a00; --change: #e0731f; --illegal: #cf3a30; --none: #a9abb1;
+    --ok-soft: #e2f4ea; --plan-soft: #fff4cc; --change-soft: #fde8d6; --illegal-soft: #fbe0dd; --none-soft: #ededeb;
+    --radius: 16px;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.45; }
-  header { background: var(--dark); color: #fff; padding: calc(env(safe-area-inset-top, 0px) + 18px) 20px 18px; }
-  header .brand { font-size: .85rem; color: #bbb; } header .brand b { color: var(--accent); }
-  header h1 { margin: 4px 0 0; font-size: 1.4rem; }
-  header .meta { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 6px; color: #ccc; font-size: .9rem; }
-  .plate { font-family: ui-monospace, Menlo, monospace; font-weight: 700; letter-spacing: .08em; background: #fff; color: var(--fg); padding: 1px 8px; border-radius: 4px; }
-  main { max-width: 760px; margin: 0 auto; padding: 18px 16px 40px; display: flex; flex-direction: column; gap: 16px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
-  h2 { font-size: 1.05rem; margin: 0 0 10px; }
-
-  .verdict { border: 0; border-left: 8px solid var(--c); background: var(--soft); }
-  .verdict .label { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--c); }
-  .verdict .headline { font-size: 1.3rem; font-weight: 750; margin-top: 4px; }
-  .verdict ul { margin: 8px 0 0; padding-left: 18px; }
-
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   .st-ok { --c: var(--ok); --soft: var(--ok-soft); } .st-plan { --c: var(--plan); --soft: var(--plan-soft); }
   .st-change { --c: var(--change); --soft: var(--change-soft); } .st-illegal { --c: var(--illegal); --soft: var(--illegal-soft); }
   .st-none { --c: var(--none); --soft: var(--none-soft); }
 
-  /* Vista del coche desde arriba */
-  .car { display: grid; grid-template-columns: 1fr 110px 1fr; grid-template-rows: auto 1fr 1fr auto; gap: 10px 12px; align-items: center; }
-  .car .front-label { grid-column: 1 / -1; text-align: center; font-size: .75rem; font-weight: 700; letter-spacing: .15em; color: var(--muted); }
-  .car .body { grid-column: 2; grid-row: 2 / 4; height: 100%; min-height: 200px; border: 3px solid var(--line); border-radius: 40px 40px 26px 26px; position: relative; background: var(--bg); }
-  .car .body::before { content: ""; position: absolute; left: 14px; right: 14px; top: 30%; height: 34%; border: 2px solid var(--line); border-radius: 12px; }
-  .wheel { display: flex; align-items: center; gap: 10px; }
-  .wheel.right { flex-direction: row-reverse; text-align: right; }
-  .tyre-icon { width: 26px; height: 58px; border-radius: 7px; background: var(--c); flex: none; box-shadow: inset 0 0 0 3px rgba(0,0,0,.12); }
-  .wheel .mm { font-size: 1.3rem; font-weight: 800; font-variant-numeric: tabular-nums; }
-  .wheel .txt { font-size: .8rem; color: var(--muted); }
-  .wheel .st { font-size: .8rem; font-weight: 700; color: var(--c); }
+  /* ---------- Cabecera ---------- */
+  header { background: var(--charcoal); color: #fff; padding: calc(env(safe-area-inset-top, 0px) + 18px) 18px 70px; }
+  .head-in { max-width: 760px; margin: 0 auto; }
+  .brand { display: flex; justify-content: space-between; align-items: center; font-size: .78rem; letter-spacing: .14em; color: #b9bbc1; }
+  .brand b { color: var(--yellow); font-size: 1.05rem; letter-spacing: .02em; font-weight: 900; }
+  .brand b span { color: #fff; font-weight: 800; font-size: .8rem; letter-spacing: .12em; margin-left: 4px; }
+  h1 { margin: 14px 0 12px; font-size: 1.55rem; line-height: 1.15; }
+  .vehicle { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .eplate { display: inline-flex; align-items: stretch; background: #fff; color: #111; border: 2px solid #111; border-radius: 6px; overflow: hidden;
+    font: 800 1.15rem/1 ui-monospace, Menlo, monospace; letter-spacing: .08em; }
+  .eplate i { background: #1f4ea8; color: #fff; font: 700 .6rem/1 system-ui, sans-serif; font-style: normal; padding: 0 5px 3px; display: flex; align-items: flex-end; }
+  .eplate span { padding: 5px 9px 4px; }
+  .vname { font-weight: 700; font-size: 1.05rem; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .chip { font-size: .78rem; padding: 3px 9px; border-radius: 999px; background: var(--charcoal-2); color: #e7e8ea; }
+  .envlabel { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; font: 800 .72rem/1 system-ui; color: #fff; border: 2px solid #fff; }
+  .env-B { background: #f2c100; color: #222; } .env-C { background: #2a9a4b; } .env-ECO { background: linear-gradient(90deg, #2a9a4b 50%, #2a6fdb 50%); font-size: .55rem; } .env-0 { background: #2a6fdb; }
 
-  .tyres { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
-  .tyre-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-  .tyre-head h3 { margin: 0; font-size: 1rem; }
-  .pill { font-size: .78rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--soft); color: var(--c); white-space: nowrap; }
-  .zones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0 6px; align-items: end; }
-  .zone { text-align: center; font-size: .78rem; color: var(--muted); }
-  .bar { height: 80px; background: var(--bg); border-radius: 6px; position: relative; overflow: hidden; margin-bottom: 4px; }
-  .bar span { position: absolute; left: 0; right: 0; bottom: 0; background: var(--c); border-radius: 6px 6px 0 0; }
-  .bar .legal { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--illegal); opacity: .7; }
-  .zone b { display: block; color: var(--fg); font-size: .95rem; font-variant-numeric: tabular-nums; }
-  .specs { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .82rem; color: var(--muted); margin-top: 8px; }
-  .specs b { color: var(--fg); }
-  .findings { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .findings li { font-size: .88rem; padding: 8px 10px; border-radius: 8px; background: var(--soft); border-left: 4px solid var(--c); }
-  .empty { color: var(--muted); font-size: .9rem; margin-top: 10px; }
+  main { max-width: 760px; margin: -54px auto 0; padding: 0 14px 40px; display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--card); border-radius: var(--radius); padding: 18px; box-shadow: 0 1px 0 var(--line), 0 6px 20px rgba(20, 20, 24, .05); }
+  h2 { margin: 0 0 12px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
+  h2 .n { font-size: .72rem; font-weight: 800; color: var(--yellow-ink); background: var(--yellow); border-radius: 6px; padding: 2px 7px; }
+  .muted { color: var(--muted); }
 
-  .axles { display: flex; flex-direction: column; gap: 10px; }
-  .axle { display: flex; gap: 12px; align-items: flex-start; }
-  .axle .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); margin-top: 6px; flex: none; }
+  /* ---------- Carrocería (N5) ---------- */
+  .cover { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-bottom: 14px; }
+  .cover span { height: 6px; border-radius: 3px; background: var(--line); }
+  .cover span.on { background: var(--ok); }
+  .dmgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+  .dmgc { color: inherit; text-decoration: none; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .dmgc .ph { position: relative; display: block; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--none-soft); margin-bottom: 4px; }
+  .dmgc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .dmgc i { position: absolute; left: 6px; top: 6px; width: 24px; height: 24px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--ink);
+    font: 900 12px/20px system-ui, sans-serif; font-style: normal; text-align: center; }
+  .dmgc small { color: var(--muted); font-size: .82rem; }
+
+  .dtab { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  .dtab th { text-align: left; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  .dtab td { padding: 8px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .num { display: inline-block; width: 22px; height: 22px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--ink);
+    font: 900 11px/18px system-ui, sans-serif; font-style: normal; text-align: center; color: var(--ink); vertical-align: middle; }
+  .conf { color: var(--illegal); font-weight: 700; } .pend { color: var(--plan); font-weight: 700; }
+  h3.sub { font-size: .9rem; margin: 16px 0 8px; }
+  .kf { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+  .kf a { color: inherit; text-decoration: none; font-size: .76rem; }
+  .kf img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 10px; display: block; background: var(--none-soft); margin-bottom: 3px; }
+  .kf small { color: var(--muted); }
+  .dd { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .dd:first-of-type { border-top: 0; }
+  .dd img { width: 100%; height: 100%; max-height: 300px; object-fit: cover; border-radius: 10px; display: block; background: var(--none-soft); }
+  .dd .t { grid-column: 1 / -1; }
+  .dd .t p { margin: 4px 0 0; font-size: .9rem; }
+  .dd .t .st { font-size: .86rem; }
+  @media (min-width: 640px) { .dd { grid-template-columns: 180px minmax(0, 1fr) 220px; } .dd .t { grid-column: auto; } }
+  .sign .obs { border-bottom: 1px solid var(--line); height: 56px; font-size: .78rem; color: var(--muted); margin: 8px 0 14px; }
+  .sigs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .sigs div { border: 1px solid var(--line); border-radius: 10px; padding: 10px; height: 120px; font-weight: 700; font-size: .85rem; display: flex; flex-direction: column; }
+  .sigs span { font-weight: 500; color: var(--muted); font-size: .76rem; }
+  @media print { .dd, .sign { break-inside: avoid; } }
+
+  /* ---------- Esperando a la IA ---------- */
+  .waiting h2 { margin: 0 0 6px; }
+  .wbar { height: 12px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: 12px; }
+  .wbar span { display: block; height: 100%; background: var(--yellow); border-radius: 999px; transition: width .6s ease; }
+  .wlist { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-direction: column; gap: 8px; }
+  .wlist li { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .wlist i { width: 20px; height: 20px; border-radius: 50%; flex: none; display: grid; place-items: center; font-style: normal; font-size: .75rem; font-weight: 900;
+    border: 3px solid var(--line); border-top-color: var(--yellow); animation: wspin .8s linear infinite; }
+  .wlist .w-done i { animation: none; border: 0; background: var(--ok); color: #fff; }
+  .wlist .w-error i { animation: none; border: 0; background: var(--change); color: #fff; }
+  @keyframes wspin { to { transform: rotate(360deg); } }
+
+  /* ---------- 3D ---------- */
+  .car3d-card { padding: 0; overflow: hidden; height: 320px; background: var(--charcoal); box-shadow: 0 14px 34px rgba(20, 20, 24, .28); }
+  .car3d-card #car3d { height: 100%; }
+
+  /* ---------- Veredicto ---------- */
+  .verdict { display: flex; gap: 14px; align-items: flex-start; border-left: 6px solid var(--c); }
+  .vicon { width: 46px; height: 46px; border-radius: 50%; background: var(--c); color: #fff; display: grid; place-items: center; font-size: 1.4rem; font-weight: 900; flex: none; }
+  .vlabel { font-size: .72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--c); }
+  .vhead { font-size: 1.25rem; font-weight: 800; line-height: 1.25; margin-top: 2px; }
+  .verdict ul { margin: 8px 0 0; padding-left: 18px; }
+  .verdict li { margin: 2px 0; }
+
+  /* ---------- Cifras clave ---------- */
+  .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .fact { background: var(--card); border-radius: 14px; padding: 12px; box-shadow: 0 1px 0 var(--line); min-width: 0; }
+  .fact small { display: block; font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .fact b { display: block; font-size: 1.05rem; margin-top: 3px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .fact span { font-size: .78rem; color: var(--muted); }
+  @media (max-width: 560px) { .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  /* ---------- Vista de las ruedas ---------- */
+  .top { display: grid; grid-template-columns: 1fr 96px 1fr; grid-template-rows: auto 1fr 1fr auto; gap: 10px 12px; align-items: center; }
+  .top .lbl { grid-column: 1 / -1; text-align: center; font-size: .7rem; font-weight: 800; letter-spacing: .18em; color: var(--muted); }
+  .top .body { grid-column: 2; grid-row: 2 / 4; height: 100%; min-height: 190px; border-radius: 40px 40px 26px 26px; background: var(--charcoal); position: relative; }
+  .top .body::before { content: ""; position: absolute; left: 14px; right: 14px; top: 30%; height: 32%; border: 2px solid #4a4d54; border-radius: 12px; }
+  .top .body::after { content: ""; position: absolute; left: 50%; top: 8px; width: 26px; height: 4px; margin-left: -13px; border-radius: 4px; background: var(--yellow); }
+  .w { display: flex; align-items: center; gap: 10px; }
+  .w.right { flex-direction: row-reverse; text-align: right; }
+  .w .tyre { width: 24px; height: 56px; border-radius: 7px; background: var(--c); flex: none; box-shadow: inset 0 0 0 3px rgba(0,0,0,.12); }
+  .w .mm { font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .w .st { font-size: .78rem; font-weight: 700; color: var(--c); }
+  .w .pos { font-size: .76rem; color: var(--muted); }
+
+  /* ---------- Ejes ---------- */
+  .axle { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .axle:first-of-type { border-top: 0; padding-top: 0; }
+  .axle .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); margin-top: 5px; flex: none; }
   .axle p { margin: 2px 0 0; color: var(--muted); font-size: .88rem; }
 
-  .legend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; font-size: .78rem; text-align: center; }
-  .legend div { padding: 8px 4px; border-radius: 8px; background: var(--soft); color: var(--c); font-weight: 700; }
-  .legend small { display: block; color: var(--muted); font-weight: 500; }
-  @media (max-width: 480px) { .legend { grid-template-columns: repeat(2, 1fr); } .car { grid-template-columns: 1fr 70px 1fr; } }
+  /* ---------- Detalle por rueda ---------- */
+  .tyres { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .tcard { border-top: 5px solid var(--c); }
+  .thead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .thead h3 { margin: 0; font-size: 1rem; }
+  .pill { font-size: .75rem; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: var(--soft); color: var(--c); white-space: nowrap; }
+  .tbody { display: flex; gap: 12px; margin-top: 12px; }
+  .tphoto { width: 92px; height: 92px; border-radius: 10px; object-fit: cover; background: var(--none-soft); flex: none; }
+  .zones { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; align-items: end; min-width: 0; }
+  .zone { text-align: center; font-size: .72rem; color: var(--muted); }
+  .bar { height: 70px; background: var(--none-soft); border-radius: 6px; position: relative; overflow: hidden; margin-bottom: 4px; }
+  .bar span { position: absolute; left: 0; right: 0; bottom: 0; background: var(--c); border-radius: 6px 6px 0 0; }
+  .bar i { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--illegal); opacity: .7; }
+  .zone b { display: block; color: var(--ink); font-size: .95rem; font-variant-numeric: tabular-nums; }
+  .pending { flex: 1; display: grid; place-items: center; text-align: center; font-size: .85rem; color: var(--muted); background: var(--none-soft); border-radius: 10px; padding: 10px; }
+  .specs { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; color: var(--muted); margin-top: 10px; }
+  .specs b { color: var(--ink); }
+  .finds { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .finds li { font-size: .86rem; padding: 8px 10px; border-radius: 8px; background: var(--soft); border-left: 4px solid var(--c); }
 
+  /* ---------- Evidencias ---------- */
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+  .gallery a { display: block; text-decoration: none; color: inherit; }
+  .gallery img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; background: var(--none-soft); display: block; }
+  .gallery small { display: block; font-size: .74rem; color: var(--muted); margin-top: 4px; }
+
+  /* ---------- Leyenda, acciones, pie ---------- */
+  .legend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; }
+  .legend div { padding: 8px 4px; border-radius: 8px; background: var(--soft); color: var(--c); font-weight: 800; font-size: .8rem; }
+  .legend small { display: block; color: var(--muted); font-weight: 500; }
+  @media (max-width: 480px) { .legend { grid-template-columns: repeat(2, 1fr); } .top { grid-template-columns: 1fr 70px 1fr; } }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; }
-  .car3d-card { padding: 0; overflow: hidden; border: 0; height: 300px; box-shadow: 0 12px 30px rgba(4,20,32,.25); }
-  .car3d-card #car3d { height: 100%; }
-  .car3d-hint { text-align: center; color: var(--muted); font-size: .8rem; margin: -8px 0 0; }
-  @media print { .car3d-card, .car3d-hint { display: none; } }
-  .btn { font: inherit; font-weight: 700; padding: 12px 18px; border-radius: 10px; border: 0; background: var(--accent); color: var(--fg); cursor: pointer; }
-  footer { text-align: center; color: var(--muted); font-size: .8rem; }
-  .error { text-align: center; padding: 60px 20px; color: var(--muted); }
+  .btn { font: inherit; font-weight: 800; padding: 13px 18px; border-radius: 12px; border: 0; cursor: pointer; flex: 1; min-width: 150px; }
+  .btn.primary { background: var(--yellow); color: var(--ink); }
+  .btn.dark { background: var(--charcoal); color: #fff; }
+  footer { text-align: center; color: var(--muted); font-size: .78rem; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); }
+  footer b { color: var(--ink); }
+  .error { text-align: center; padding: 80px 20px; color: var(--muted); }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--charcoal); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: .9rem; }
+
   @media print {
-    body { background: #fff; } header { background: #fff; color: var(--fg); border-bottom: 3px solid var(--fg); }
-    header .meta, header .brand { color: var(--muted); } .actions { display: none; }
-    .card { break-inside: avoid; } * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { background: #fff; }
+    header { padding-bottom: 18px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    main { margin-top: 12px; }
+    .car3d-card, .actions, .toast { display: none !important; }
+    .card, .fact { box-shadow: none; border: 1px solid var(--line); break-inside: avoid; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand"><b>Rodi</b> Motor Services · Rodi Vision</div>
-  <h1>Informe de neumáticos</h1>
-  <div class="meta" id="meta"></div>
+  <div class="head-in">
+    <div class="brand"><b>RODI<span>MOTOR SERVICES</span></b><span id="date"></span></div>
+    <h1>Informe de revisión</h1>
+    <div class="vehicle" id="vehicle"></div>
+    <div class="chips" id="chips"></div>
+  </div>
 </header>
-<main id="main"><div class="error">Cargando informe…</div></main>
+<main id="main"><div class="card error">Cargando informe…</div></main>
+<div class="toast" id="toast" hidden></div>
 
 <script>
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const fmt = n => n == null ? "—" : n.toFixed(1).replace(".", ",");
-const st = s => "st-" + (s || "none");
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const mm = (n) => (n == null ? "—" : Number(n).toFixed(1).replace(".", ","));
+const st = (s) => "st-" + (s || "none");
+const POS = ["front_left", "front_right", "rear_left", "rear_right"];
+const POS_SHORT = { front_left: "Del. izquierda", front_right: "Del. derecha", rear_left: "Tras. izquierda", rear_right: "Tras. derecha" };
+const ICON = { ok: "✓", plan: "!", change: "!", illegal: "✕" };
 const MAX_MM = 9;
 
+function toast(msg) { const t = document.getElementById("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2500); }
+
 function wheel(t, side) {
-  return `<div class="wheel ${side} ${st(t.status)}">
-    <div class="tyre-icon"></div>
-    <div><div class="mm">${t.measured ? fmt(t.min_mm) + " mm" : "—"}</div>
-    <div class="st">${esc(t.status_label)}</div><div class="txt">${esc(t.label)}</div></div>
+  return `<div class="w ${side} ${st(t.status)}">
+    <div class="tyre"></div>
+    <div><div class="mm">${t.measured ? mm(t.min_mm) + " mm" : "—"}</div>
+    <div class="st">${esc(t.measured ? t.status_label : t.photo ? "Foto hecha" : "Sin revisar")}</div>
+    <div class="pos">${esc(t.label)}</div></div>
   </div>`;
 }
 
-function tyreCard(t) {
+function tyreCard(t, photo) {
   const zones = [["inner", "Interior"], ["center", "Centro"], ["outer", "Exterior"]];
-  const legalPct = 100 - (1.6 / MAX_MM) * 100;
+  const legal = 100 - (1.6 / MAX_MM) * 100;
   const specs = [
-    t.size && `Medida <b>${esc(t.size)}</b>`,
-    t.load_index && `Carga <b>${esc(t.load_index)}</b>`,
-    t.speed_symbol && `Velocidad <b>${esc(t.speed_symbol)}</b>`,
+    t.tyre_name && `Neumático <b>${esc(t.tyre_name)}</b>`,
+    t.size_full && `Medida <b>${esc(t.size_full)}</b>`,
     t.dot && `Fabricado <b>${esc(t.dot)}</b> (${t.age_years} años)`,
   ].filter(Boolean);
-  return `<article class="card ${st(t.status)}">
-    <div class="tyre-head"><h3>${esc(t.label)}</h3><span class="pill">${esc(t.status_label)}</span></div>
-    ${t.measured ? `<div class="zones">${zones.map(([k, l]) => {
-      const v = t.tread_mm[k];
-      const h = v == null ? 0 : Math.min(v / MAX_MM, 1) * 100;
-      return `<div class="zone"><div class="bar"><span style="height:${h}%"></span><i class="legal" style="top:${legalPct}%"></i></div><b>${fmt(v)}</b>${l}</div>`;
-    }).join("")}</div>` : `<div class="empty">Profundidad del dibujo pendiente de medir</div>`}
+  const body = t.measured
+    ? `<div class="zones">${zones.map(([k, l]) => {
+        const v = t.tread_mm[k], h = v == null ? 0 : Math.min(v / MAX_MM, 1) * 100;
+        return `<div class="zone"><div class="bar"><span style="height:${h}%"></span><i style="top:${legal}%"></i></div><b>${mm(v)}</b>${l}</div>`;
+      }).join("")}</div>`
+    : `<div class="pending">Profundidad del dibujo<br>pendiente de medir</div>`;
+  return `<article class="card tcard ${st(t.status)}">
+    <div class="thead"><h3>${esc(t.label)}</h3><span class="pill">${esc(t.measured ? t.status_label : "Pendiente")}</span></div>
+    <div class="tbody">${photo ? `<a href="${esc(photo)}" target="_blank"><img class="tphoto" src="${esc(photo)}" alt="Banda de rodadura"></a>` : ""}${body}</div>
     ${specs.length ? `<div class="specs">${specs.join("")}</div>` : ""}
-    ${t.findings.length ? `<ul class="findings">${t.findings.map(f => `<li class="${st(f.level)}">${esc(f.text)}</li>`).join("")}</ul>` : ""}
+    ${t.findings.length ? `<ul class="finds">${t.findings.map((f) => `<li class="${st(f.level)}">${esc(f.text)}</li>`).join("")}</ul>` : ""}
   </article>`;
+}
+
+async function share(r) {
+  const data = { title: `Informe ${r.plate}`, text: r.headline, url: location.href };
+  try {
+    if (navigator.share) return await navigator.share(data);
+    await navigator.clipboard.writeText(location.href);
+    toast("Enlace copiado");
+  } catch { /* cancelado */ }
 }
 
 async function main() {
   const id = new URLSearchParams(location.search).get("id");
   const el = document.getElementById("main");
-  if (!id) { el.innerHTML = '<div class="error">Falta el identificador del informe.</div>'; return; }
+  if (!id) { el.innerHTML = '<div class="card error">Falta el identificador del informe.</div>'; return; }
   let r;
   try {
     const res = await fetch(`/api/inspections/${encodeURIComponent(id)}/report`);
     if (!res.ok) throw new Error(res.status === 404 ? "No existe ningún informe con este código." : "Error " + res.status);
     r = await res.json();
   } catch (e) {
-    el.innerHTML = `<div class="error">No se ha podido cargar el informe. ${esc(e.message)}</div>`;
+    el.innerHTML = `<div class="card error">No se ha podido cargar el informe. ${esc(e.message)}</div>`;
     return;
   }
-  document.title = `Informe ${r.plate}`;
-  document.getElementById("meta").innerHTML =
-    `<span class="plate">${esc(r.plate)}</span><span>${new Date(r.date).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })}</span>`;
-  const T = r.tyres;
+  // La IA todavía analiza (medida, desgaste, vídeo): esperar con una barra de progreso
+  const PR = r.processing;
+  if (PR && !PR.ready) {
+    const pct = PR.total ? Math.round(100 * PR.done / PR.total) : 0;
+    el.innerHTML = `<section class="card waiting">
+      <h2>Preparando tu informe…</h2>
+      <p class="muted">Estamos terminando de revisar tu vehículo (${esc(r.plate)}). Esta página se actualiza sola.</p>
+      <div class="wbar"><span style="width:${Math.max(4, pct)}%"></span></div>
+      <p class="muted" style="margin:6px 0 0">${PR.done} de ${PR.total} análisis listos</p>
+      <ul class="wlist">${PR.tasks.map((t) => `<li class="w-${t.status}"><i>${t.status === "pending" ? "" : t.status === "error" ? "!" : "✓"}</i>${esc(t.label)}</li>`).join("")}</ul>
+    </section>`;
+    setTimeout(main, 4000);
+    return;
+  }
+  const v = r.vehicle || {}, T = r.tyres, P = r.photos || { sizes: [], tread: {} };
+  const name = [v.brand, v.model].filter(Boolean).join(" ");
+  document.title = `Informe ${r.plate} · Rodi`;
+  const d = new Date(r.date);
+  document.getElementById("date").textContent = d.toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) + " · " + d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  document.getElementById("vehicle").innerHTML =
+    `<span class="eplate"><i>E</i><span>${esc(r.plate)}</span></span>` +
+    (name ? `<span class="vname">${esc(name)}${v.year ? ` · ${esc(v.year)}` : ""}</span>` : "") +
+    (v.env_label ? `<span class="envlabel env-${esc(v.env_label)}" title="Etiqueta ambiental DGT">${esc(v.env_label)}</span>` : "");
+  document.getElementById("chips").innerHTML = [v.fuel, v.engine, v.color].filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`).join("");
+
+  // Cifras clave
+  const measured = POS.filter((p) => T[p].measured);
+  const minMm = measured.length ? Math.min(...measured.map((p) => T[p].min_mm)) : null;
+  const ages = POS.map((p) => T[p].age_years).filter((a) => a != null);
+  const sizes = [...new Set(POS.map((p) => T[p].size_full).filter(Boolean))];
+  const names = [...new Set(POS.map((p) => T[p].tyre_name).filter(Boolean))];
+  const firstDot = POS.map((p) => T[p]).find((t) => t.dot);
+  const facts = [
+    ["Medida", sizes.length ? sizes.join(" · ") : "—", names.length ? names.join(" · ") : sizes.length > 1 ? "distinta delante y detrás" : sizes.length ? "las 4 ruedas" : "sin leer"],
+    ["Antigüedad", ages.length ? `${Math.max(...ages)} años` : "—", firstDot ? firstDot.dot : "DOT no leído"],
+    ["Dibujo mínimo", minMm != null ? `${mm(minMm)} mm` : "Pendiente", "mínimo legal 1,6 mm"],
+    ["Ruedas revisadas", `${measured.length} de 4`, `${Object.keys(P.tread || {}).length} fotos de banda`],
+  ];
+
   el.innerHTML = `
+    <section class="card car3d-card"><div id="car3d"></div></section>
+
     <section class="card verdict ${st(r.status)}">
-      <div class="label">${esc(r.status_label)}</div>
-      <div class="headline">${esc(r.headline)}</div>
-      ${r.extra.length ? `<ul>${r.extra.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      <div class="vicon">${ICON[r.status] || "…"}</div>
+      <div>
+        <div class="vlabel">${esc(r.status_label)}</div>
+        <div class="vhead">${esc(r.headline)}</div>
+        ${r.extra.length ? `<ul>${r.extra.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      </div>
     </section>
 
-    <section class="card car3d-card"><div id="car3d"></div></section>
-    <p class="car3d-hint">Gira el coche con el dedo</p>
+    <section class="facts">${facts.map(([k, val, sub]) => `<div class="fact"><small>${k}</small><b>${esc(val)}</b><span>${esc(sub)}</span></div>`).join("")}</section>
 
-    <section class="card">
-      <h2>Estado de las ruedas</h2>
-      <div class="car">
-        <div class="front-label">DELANTE</div>
+    <section class="card" id="ruedas">
+      <h2><span class="n">1</span> Estado de las ruedas</h2>
+      <div class="top">
+        <div class="lbl">DELANTE</div>
         ${wheel(T.front_left, "left")}<div class="body"></div>${wheel(T.front_right, "right")}
         ${wheel(T.rear_left, "left")}${wheel(T.rear_right, "right")}
-        <div class="front-label">DETRÁS</div>
+        <div class="lbl">DETRÁS</div>
       </div>
     </section>
 
-    <section class="card">
-      <h2>Recomendaciones por eje</h2>
-      <div class="axles">${r.axles.map(a => `
+    <section class="card" id="recomendaciones">
+      <h2><span class="n">2</span> Recomendaciones</h2>
+      ${r.axles.map((a) => `
         <div class="axle ${st(a.status)}"><span class="dot"></span><div>
           <b>${esc(a.label)}:</b> ${esc(a.action || (a.status ? "sin acciones necesarias" : "profundidad pendiente de medir"))}
-          ${a.notes.map(n => `<p>${esc(n)}</p>`).join("")}
+          ${a.notes.map((n) => `<p>${esc(n)}</p>`).join("")}
         </div></div>`).join("")}
-      </div>
     </section>
 
-    <section class="tyres">${["front_left", "front_right", "rear_left", "rear_right"].map(p => tyreCard(T[p])).join("")}</section>
+    <section id="detalle">
+      <h2 style="padding: 0 4px"><span class="n">3</span> Detalle por rueda</h2>
+      <div class="tyres">${POS.map((p) => tyreCard(T[p], (P.tread || {})[p])).join("")}</div>
+    </section>
+
+    ${bodywork(r)}
+
+    ${P.sizes.length || Object.keys(P.tread || {}).length ? `<section class="card" id="fotos">
+      <h2><span class="n">4</span> Fotos de la revisión</h2>
+      <div class="gallery">
+        ${P.sizes.map((s) => `<a href="${esc(s.url)}" target="_blank"><img src="${esc(s.url)}" alt="Flanco" loading="lazy"><small>Medida${s.axle === "rear" ? " traseras" : ""} · ${esc(s.text || "")}</small></a>`).join("")}
+        ${POS.filter((p) => (P.tread || {})[p]).map((p) => `<a href="${esc(P.tread[p])}" target="_blank"><img src="${esc(P.tread[p])}" alt="Banda" loading="lazy"><small>Banda · ${POS_SHORT[p]}</small></a>`).join("")}
+      </div>
+    </section>` : ""}
 
     <section class="card">
       <h2>Cómo leer este informe</h2>
@@ -199,16 +367,61 @@ async function main() {
         <div class="st-change">Cambiar<small>1,6 – 3 mm</small></div>
         <div class="st-illegal">Ilegal<small>menos de 1,6 mm</small></div>
       </div>
-      <p class="empty">Un neumático nuevo tiene unos 8 mm de dibujo. La línea discontinua roja en las barras marca el mínimo legal (1,6 mm). Se mide en tres zonas porque un desgaste desigual indica problemas de alineación o de presión.</p>
+      <p class="muted" style="margin:12px 0 0;font-size:.86rem">Un neumático nuevo tiene unos 8 mm de dibujo. Se mide en tres zonas porque un desgaste desigual indica problemas de alineación o de presión. A partir de 6 años conviene revisar la goma aunque tenga dibujo, y a partir de 10, cambiarla.</p>
     </section>
 
-    <div class="actions"><button class="btn" onclick="window.print()">Guardar como PDF</button></div>
-    <footer>Informe generado con Rodi Vision · Ref. ${esc(r.inspection_id)}</footer>`;
+    <div class="actions">
+      <button class="btn primary" id="pdf">Guardar como PDF</button>
+      <button class="btn dark" id="share">Compartir informe</button>
+    </div>
+    <footer><b>Rodi Motor Services</b> · Revisión realizada con Rodi Vision<br>Ref. ${esc(r.inspection_id)} · ${d.toLocaleDateString("es-ES")}</footer>`;
 
+  if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
+  document.getElementById("pdf").onclick = () => window.print();
+  document.getElementById("share").onclick = () => share(r);
   const box = document.getElementById("car3d");
   const draw = () => window.renderCar3D(box, r);
   if (window.renderCar3D) draw(); else window.addEventListener("car3d-ready", draw, { once: true });
 }
+// N5: estado de la carrocería a la entrada (vídeo de 360°), con el formato de la ficha de Rodi:
+// vista general + ampliación de cada desperfecto, estado, zonas sin daños y conformidad del cliente.
+function bodywork(r) {
+  const va = r.video_analysis;
+  if (!va || va.status !== "done") return "";
+  const D = r.damages || [];
+  const KF = va.key_frames || [];
+  const state = (d) => d.status === "review" ? '<span class="pend">Pendiente de verificar</span>' : '<span class="conf">Confirmado</span>';
+  return `<section class="card" id="carroceria">
+    <h2><span class="n">!</span> Estado de la carrocería a la entrada</h2>
+    <p class="muted" style="margin:0 0 12px;font-size:.9rem">Revisión exterior con vídeo de 360° al recibir el vehículo${va.coverage_pct != null ? ` · ${va.coverage_pct}% del coche revisado` : ""}.
+      ${D.length ? `Se han detectado <b>${D.length} desperfecto${D.length > 1 ? "s" : ""}</b>. Los marcados como pendientes de verificar se revisarán con el cliente antes de firmar.` : "No se han detectado desperfectos."}</p>
+    ${D.length ? `<table class="dtab"><thead><tr><th>Nº</th><th>Zona</th><th>Desperfecto</th><th>Estado</th></tr></thead><tbody>
+      ${D.map((d) => `<tr><td><i class="num">${d.id}</i></td><td>${esc(cap(d.part || d.zone_label))}</td><td>${esc(d.type_label)}</td><td>${state(d)}</td></tr>`).join("")}
+    </tbody></table>` : ""}
+    ${va.clean_zones && va.clean_zones.length ? `<p class="muted" style="font-size:.86rem;margin:10px 0 0">Sin daños apreciables en: ${esc(va.clean_zones.join(", ").toLowerCase())}.</p>` : ""}
+    ${va.zones_missing && va.zones_missing.length ? `<p class="muted" style="font-size:.86rem;margin:4px 0 0">No se ha podido revisar en el vídeo: ${esc(va.zones_missing.map((z) => z.replace(/_/g, " ").replace("tres cuartos ", "")).join(", "))}.</p>` : ""}
+    ${KF.length ? `<h3 class="sub">Fotos de la vuelta</h3><div class="kf">${KF.map((k) => `<a href="${esc(k.photo)}" target="_blank"><img src="${esc(k.photo)}" alt="${esc(k.zone_label)}" loading="lazy"><small>${esc(k.zone_label)}${k.damages.length ? ` · <b>${k.damages.map((n) => "nº " + n).join(", ")}</b>` : ""}</small></a>`).join("")}</div>` : ""}
+  </section>
+  ${D.length ? `<section class="card" id="desperfectos">
+    <h2><span class="n">!</span> Detalle de los desperfectos</h2>
+    ${D.map((d) => `<div class="dd">
+      <a href="${esc(d.photo)}" target="_blank" class="g"><img src="${esc(d.photo)}" alt="Vista general" loading="lazy"></a>
+      ${d.photo_detail ? `<a href="${esc(d.photo_detail)}" target="_blank" class="z"><img src="${esc(d.photo_detail)}" alt="Ampliación" loading="lazy"></a>` : ""}
+      <div class="t"><b><i class="num">${d.id}</i> ${esc(cap(d.part || d.zone_label))}</b>
+        <p>${esc(d.type_label)}${d.note ? ` · ${esc(d.note)}` : ""}</p>
+        <p class="st">Estado: ${state(d)}</p>
+        <small class="muted">Izquierda: vista general. Derecha: ampliación de la zona.</small></div>
+    </div>`).join("")}
+  </section>` : ""}
+  <section class="card sign" id="conformidad">
+    <h2>Conformidad del cliente</h2>
+    <p class="muted" style="font-size:.88rem;margin:0 0 10px">El cliente declara haber revisado el vehículo junto al personal de Rodi Motor Services y está conforme con el estado descrito en este informe a la entrada en taller. Cualquier desperfecto no recogido aquí deberá indicarse en observaciones antes de firmar.</p>
+    <p style="margin:4px 0">☐ Conforme con el informe &nbsp;&nbsp; ☐ Conforme con observaciones</p>
+    <div class="obs">Observaciones</div>
+    <div class="sigs"><div>Cliente<span>Nombre, DNI y firma</span></div><div>Recepción · Rodi Motor Services<span>Nombre, DNI y firma</span></div></div>
+  </section>`;
+}
+const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
 main();
 </script>
 </body>

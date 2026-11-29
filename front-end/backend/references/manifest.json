@@ -1,0 +1,30 @@
+[
+  {
+    "file": "IMG_1417.jpeg",
+    "inner": 5.0,
+    "center": 5.0,
+    "outer": 5.0,
+    "note": "moneda de 1 euro en el surco - profundidad real medida con profundimetro: 5.0 mm en las 3 zonas"
+  },
+  {
+    "file": "IMG_1418.jpeg",
+    "inner": 5.0,
+    "center": 5.0,
+    "outer": 5.0,
+    "note": "moneda de 1 euro en el surco - profundidad real medida con profundimetro: 5.0 mm en las 3 zonas"
+  },
+  {
+    "file": "IMG_1419.jpeg",
+    "inner": 5.0,
+    "center": 5.0,
+    "outer": 5.0,
+    "note": "moneda de 1 euro en el surco - profundidad real medida con profundimetro: 5.0 mm en las 3 zonas"
+  },
+  {
+    "file": "profunditat1.jpeg",
+    "inner": 5.0,
+    "center": 5.0,
+    "outer": 5.0,
+    "note": "sin moneda - mismo neumatico, profundidad real medida con profundimetro: 5.0 mm en las 3 zonas"
+  }
+]
