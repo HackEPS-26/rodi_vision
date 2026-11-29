@@ -52,8 +52,15 @@ class DanoFrame(BaseModel):
         v = [min(1.0, max(0.0, x)) for x in v]
         x1, x2 = sorted((v[0], v[2]))
         y1, y2 = sorted((v[1], v[3]))
-        if x2 - x1 < 0.005 or y2 - y1 < 0.005:
-            return None
+        # Una rayada fina da una caja casi sin ancho (o alto): se ensancha alrededor
+        # de su centro en vez de perderla (si no, la foto sale sin círculo).
+        minimo = 0.02
+        if x2 - x1 < minimo:
+            c = (x1 + x2) / 2
+            x1, x2 = max(0.0, c - minimo / 2), min(1.0, c + minimo / 2)
+        if y2 - y1 < minimo:
+            c = (y1 + y2) / 2
+            y1, y2 = max(0.0, c - minimo / 2), min(1.0, c + minimo / 2)
         return [x1, y1, x2, y2]
 
     @field_validator("confianza", mode="before")
@@ -71,6 +78,9 @@ class FrameAnalisis(BaseModel):
     # Hacia dónde apunta el morro EN LA IMAGEN: izquierda | derecha | camara | fondo.
     # Con esto se calcula el lado del coche (los LLM confunden su izquierda con la de la imagen).
     morro: Optional[str] = None
+    # Caja del COCHE PRINCIPAL en el fotograma [x1, y1, x2, y2] 0-1: los daños fuera de ella
+    # (otro coche aparcado detrás, el suelo…) se descartan.
+    coche: Optional[list[float]] = None
     color: Optional[str] = None               # color de la pintura, referencia para los daños
     matricula: Optional[str] = None           # leída en este fotograma, si se ve
     danos: list[DanoFrame] = []
