@@ -6,16 +6,17 @@ App para la revisión de entrada de vehículos en el taller (reto Rodi Motor Ser
 - **`backend/`**: API (FastAPI + SQLite). Recibe las inspecciones, guarda fotos y vídeos y sirve la web admin.
 - **`admin/`**: web admin. Lista las inspecciones y muestra fotos, datos de cada rueda, vídeo e informe. Se actualiza sola cada 4 s.
 - **`report/`**: informe para el cliente (`/report/?id=...`). Se abre escaneando el QR.
+- **`shared/car3d.js`**: visor 3D del coche (estilo escáner, en amarillo Rodi) que usan la app, la web y el informe. Carga el modelo real del coche desde Sketchfab y localiza sus ruedas: quita piezas sueltas lejos del coche, deja una sola llanta si el modelo trae varias superpuestas, reconoce las ruedas por el nombre de la pieza o del material y, si solo hay una rueda, la copia a las cuatro. Si no las encuentra, marca posiciones estimadas.
 
-## Estado actual (v0.1)
+## Estado actual
 
 | Nivel | Estado |
 |---|---|
 | N1 · Descifrar el código | ✅ `backend/n1_parser.py` + `score.py n1` (medidas con/sin barra, ZR y (94Y), C/LT y doble índice, llantas 22,5, índices 50-160, DOT de 3 y 4 cifras, fechas futuras rechazadas) |
-| N2 · Leer el flanco | 🟡 `backend/ai_vision.py` + `score.py n2`: Gemini lee la foto (2-3 lecturas, votación de medida y DOT por separado). Falta medir el acierto con las fotos de Rodi |
-| N3 · Profundidad | ⏳ La foto de la banda se guarda. La IA NO se usa para el desgaste: se medirá con la plantilla de referencia |
+| N2 · Leer el flanco | 🟡 `backend/ai_vision.py` + `score.py n2`: la IA lee medida, DOT y marca de la foto (2-3 lecturas, votación de medida y DOT por separado). Falta medir el acierto con las fotos de Rodi |
+| N3 · Profundidad | 🟡 IA con moneda de 1 € / testigo de desgaste y ejemplos medidos, más el LiDAR del iPhone (ver abajo). Falta un banco de pruebas con medidas reales |
 | N4 · Informe | ✅ `backend/n4_report.py` + página `report/`: semáforo, diagnóstico por zonas (alineación/presión), antigüedad DOT, recomendación por ejes, QR y PDF (imprimir desde el navegador) |
-| N5 · Vuelta 360° | ⏳ El vídeo se sube; falta el análisis |
+| N5 · Vuelta 360° | ✅ Motor de `rodi-backend` (prompt de perito v14) integrado: daños numerados con foto, estado «confirmado» / «pendiente de verificar», posición en el coche 3D y cobertura de las vistas |
 
 ## Script de corrección (N1 y N2)
 
@@ -73,9 +74,23 @@ Contrato formal: [`backend/schemas/tyre-reading.schema.json`](backend/schemas/ty
 - **Fusión:** la medida del LiDAR se manda con la foto (`lidar`, JSON) y se añade al prompt como contraste. Si la IA no responde y el LiDAR tiene confianza media o alta, la rueda se queda con la medida del LiDAR (`tread_source: "lidar"`).
 - **Límites:** el LiDAR del iPhone tiene poca resolución para surcos de 2–8 mm (ruido típico de ±0,5–1 mm a 25–35 cm). Las 4 referencias actuales son todas de 5,0 mm: hacen falta ejemplos a 2, 3,5, 6 y 8 mm para que la IA no tienda a 5 mm. Falta medir el error con un banco de pruebas, como `eval_n5.py`.
 
+## IA: qué responde cada consulta
+
+Las consultas con imágenes (flanco, desgaste, vídeo) pueden ir a tres sitios, según `backend/.env`:
+
+| Opción | Cuándo se usa | Variables |
+|---|---|---|
+| **Gemini** (API) | Por defecto, si hay `GEMINI_API_KEY` y cuota | `GEMINI_API_KEY` |
+| **Claude Code sin interfaz** (`claude -p`, `backend/claude_cli.py`) | Si Gemini falla y en ese ordenador hay una sesión de Claude Code iniciada (suscripción del usuario). Totalmente automático | `CLAUDE_FALLBACK=1`, `CLAUDE_FALLBACK_MODEL` |
+| **Cola de la terminal** (`backend/terminal_queue.py`, `damage_video.TerminalDetector`) | Sin cuota de Gemini ni `claude -p`: el servidor deja cada consulta en `backend/data/claude_queue/<trabajo>/` (imágenes, `prompt.md`, `schema.json` y un fichero `PENDIENTE`) y espera hasta 45 min a que aparezca `respuesta.json`. La responde una sesión de Claude Code abierta en el Mac que vigila la carpeta | `RODI_IA_TERMINAL=1`, `RODI_VIDEO_IA=terminal`, `RODI_TERMINAL_ESPERA_S` |
+
+`RODI_VIDEO_IA` elige el detector del vídeo: `auto` (Claude si tiene sesión, si no Gemini), `claude`, `gemini` o `terminal`.
+
+> **Ojo:** con la cola de la terminal, si nadie la atiende, los análisis se quedan esperando y caducan a los 45 min. En un ordenador sin esa sesión, usad `RODI_VIDEO_IA=auto` y `RODI_IA_TERMINAL=0`.
+
 ## N5 · Daños en el vídeo de 360°
 
-El motor es el de `../rodi-backend/rodi`, hecho por xji: fotogramas nítidos → daños por fotograma con IA → agrupar el mismo daño entre fotogramas → segunda opinión de cada candidato (descarta reflejos, suciedad, sensores...) → posición en el coche y cobertura de las 8 zonas. `backend/damage_video.py` lo integra en la inspección:
+El motor es el de `../rodi-backend/rodi`, hecho por xji (ver su [README](../rodi-backend/README.md)): fotogramas nítidos → daños por fotograma con IA → agrupar el mismo daño entre fotogramas → segunda opinión de cada candidato (descarta reflejos, suciedad, sensores...) → posición en el coche y cobertura de las 8 zonas. `backend/damage_video.py` lo integra en la inspección:
 
 - Al subir el vídeo desde la app se analiza en segundo plano (`insp.video_analysis.status`: `analyzing` → `done` / `error`).
 - Las llamadas a la IA pasan por `ai_vision.ask_json`, que usa la misma cadena de modelos de Gemini con reservas y respuesta estructurada. No hace falta el SDK `google-genai`. Las respuestas se guardan en `data/damage_cache`, así que repetir un análisis solo consulta los fotogramas que fallaron.
@@ -83,7 +98,10 @@ El motor es el de `../rodi-backend/rodi`, hecho por xji: fotogramas nítidos →
 - Se comprueba que la matrícula leída en el vídeo coincida con la de la inspección.
 - Requiere `opencv-python-headless`. Ajustes: `RODI_VENTANA_S` (por defecto 1 s entre fotogramas) y `RODI_WORKERS` (por defecto 3 llamadas a la vez).
 
-### Cómo analiza el vídeo (v11)
+### Cómo analiza el vídeo
+
+Desde la v14 del prompt, cada recorte ampliado se analiza en su propia llamada y las cajas van siempre en coordenadas del fotograma completo. Además, el modelo marca la caja del coche principal y se descartan los daños fuera de ella (otros coches, el suelo). Con la cola de la terminal se analizan varios fotogramas por consulta, cada uno con su parte inferior ampliada.
+
 1. **Barrido** a 1 fotograma por segundo (el más nítido de cada segundo). Cada consulta lleva el fotograma completo más sus mitades superior e inferior **ampliadas**: en vídeos de móvil a 464×832, un picotazo ocupa muy pocos píxeles. La IA dice en qué imagen ve cada daño y su caja se pasa a coordenadas del fotograma.
 2. **Lado del coche calculado con geometría**, no preguntado (los modelos confunden su izquierda con la de la imagen):
    - en las vistas laterales y de tres cuartos, el morro apuntando a la izquierda de la imagen significa que se ve el lado izquierdo del coche;
@@ -108,6 +126,8 @@ Un daño de la ficha de Rodi cuenta como encontrado si detectamos la misma pieza
 | Base (motor original, 1 fotograma cada 2 s) | — (falla por la cuota por minuto) | — | — |
 | v9: nuevos tipos de daño, contexto temporal y estado general | 7 / 29 | 3 / 11 | 5 / 5 |
 | v10: recortes ampliados y verificador menos estricto | 9 / 29 | 5 / 11 | 5 / 5 |
+
+Con el prompt de perito de xji y el motor de `main`, respondiendo desde la cola de la terminal, el vídeo `elisenda` sale con los 6 daños de su ficha (3 de 3 claros). Es un solo vídeo: falta repetir la prueba con los otros 4.
 
 ## Arrancar
 
@@ -147,6 +167,8 @@ PUBLIC_URL=https://xxxx.trycloudflare.com python3 -m uvicorn main:app --host 0.0
 ```
 
 ### 4. Compilar a iOS / Android
+La URL del servidor que lleva la app compilada sale de `mobile/.env.production.local` (`VITE_API_URL=http://IP-DEL-PORTATIL:8000`); se puede cambiar después en Ajustes de la app. Si al reinstalar sigue apuntando a una URL antigua, es la guardada en Ajustes: cambiadla allí.
+
 ```bash
 cd mobile
 npm run build
@@ -155,7 +177,7 @@ npx cap open ios       # abre Xcode → elegir iPhone → ▶
 npx cap open android   # abre Android Studio → ▶
 ```
 - iOS necesita Xcode y una cuenta de Apple (la gratuita sirve para instalar en vuestro propio iPhone).
-- Android necesita Android Studio.
+- Android necesita Android Studio. Gradle necesita **JDK 21**: el JDK que trae Android Studio es más nuevo y falla (`Unsupported class file major version`). En Android Studio: *Settings → Build Tools → Gradle → Gradle JDK*; en terminal, `JAVA_HOME` apuntando a un JDK 21 y `./gradlew assembleDebug` en `mobile/android`.
 - Los permisos de cámara, micrófono y conexión HTTP al portátil ya están configurados.
 
 ## API
@@ -184,7 +206,7 @@ npx cap open android   # abre Android Studio → ▶
 Posiciones: `front_left`, `front_right`, `rear_left`, `rear_right`.
 
 ## Servicios externos
-Configuración en `backend/.env` (copiad `backend/.env.example`). Al cambiarlo, reiniciad el backend.
+Configuración en `backend/.env` (copiad `backend/.env.example`). Al cambiarlo, reiniciad el backend. **El `.env` no se sube a git**: las claves se pasan en privado dentro del equipo. Todos los que usen las mismas claves comparten la cuota.
 
 | Servicio | Para qué | Plan gratuito |
 |---|---|---|
