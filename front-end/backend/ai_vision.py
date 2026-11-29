@@ -29,7 +29,10 @@ import vehicle_lookup  # noqa: F401  (carga backend/.env)
 from n1_parser import parse_tyre_code
 
 API = "https://generativelanguage.googleapis.com/v1beta"
-TIMEOUT = 25  # si un modelo no responde en 25 s, se prueba el siguiente
+TIMEOUT = float(os.environ.get("RODI_IA_TIMEOUT_S", "20"))  # si un modelo no responde en 20 s, se prueba el siguiente
+# Un modelo que no contesta (colgado, no error) se aparta 5 min: si no, cada lectura volvía a perder
+# 25 s con él (el script del N2 tardaba 3 min por foto con dos modelos así)
+HANG_COOLDOWN = 300
 # Orden de preferencia. Si uno está saturado o retirado, se pasa al siguiente.
 # Primero los "lite" (más rápidos; leer texto no necesita más), después los grandes.
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest",
@@ -66,7 +69,7 @@ class _Retryable(VisionError):
 
 
 _cooldown_until: dict = {}  # modelo -> momento hasta el que no se usa (saturado o sin cuota)
-DEADLINE = 60  # segundos máximos por consulta, sumando todos los modelos probados
+DEADLINE = float(os.environ.get("RODI_IA_DEADLINE_S", "45"))  # segundos máximos por consulta, sumando todos los modelos probados
 
 
 def _post(url: str, body: dict, timeout: float = TIMEOUT) -> dict:
@@ -91,10 +94,10 @@ def _post(url: str, body: dict, timeout: float = TIMEOUT) -> dict:
         raise VisionError(f"Gemini: {msg}") from None
     except urllib.error.URLError as e:
         if isinstance(e.reason, (TimeoutError, OSError)):
-            raise _Retryable(f"Gemini no responde ({e.reason})", cooldown=20) from None
+            raise _Retryable(f"Gemini no responde ({e.reason})", cooldown=HANG_COOLDOWN) from None
         raise VisionError(f"Sin conexión con Gemini: {e.reason}") from None
     except (TimeoutError, OSError) as e:  # el modelo tarda demasiado: probar con el siguiente
-        raise _Retryable(f"Gemini no responde a tiempo ({e})", cooldown=20) from None
+        raise _Retryable(f"Gemini no responde a tiempo ({e})", cooldown=HANG_COOLDOWN) from None
 
 
 def _models(accurate: bool = False) -> list:
