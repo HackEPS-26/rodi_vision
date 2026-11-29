@@ -26,6 +26,11 @@ SEVERITY = {None: 0, "ok": 1, "plan": 2, "change": 3, "illegal": 4}
 # Umbrales del diagnóstico (mm). Ajustables con la gente de Rodi.
 EDGE_WEAR_DIFF = 0.5      # diferencia notable entre zonas -> alineación / dirección
 PRESSURE_DIFF = 0.5       # centro vs bordes -> presión
+# Con una medida aproximada (estimación de la IA, de 0,5 en 0,5 mm y con más error que eso) un umbral de
+# 0,5 mm da avisos falsos: en la prueba con 8 ruedas de desgaste uniforme, 6 salían con «dirección
+# desajustada» o «presión». Con la IA se exige 1 mm; con pie de rey, testigo o LiDAR, 0,5 mm.
+IMPRECISE_DIFF = 1.0
+PRECISE_SOURCES = {"manual", "testigo", "lidar"}
 SIDE_DIFF_WARN = 1.5      # diferencia izquierda/derecha en el mismo eje
 AGE_REVIEW = 6            # años: revisar
 AGE_REPLACE = 10          # años: cambiar aunque tenga dibujo
@@ -46,10 +51,14 @@ def estimated_km_left(min_mm: Optional[float]) -> Optional[int]:
     return int(round((usable * KM_PER_MM) / 500.0) * 500)
 
 
-def wear_pattern(mm: dict) -> Optional[dict]:
-    """Diagnóstico a partir de interior / centro / exterior. Necesita las 3 zonas."""
+def wear_pattern(mm: dict, source: Optional[str] = None) -> Optional[dict]:
+    """Diagnóstico a partir de interior / centro / exterior. Necesita las 3 zonas.
+    source: de dónde sale la medida (tread_source); si no es precisa, se exige más diferencia."""
     if not all(mm.get(z) is not None for z in ("inner", "center", "outer")):
         return None
+    precise = source in PRECISE_SOURCES
+    EDGE_WEAR_DIFF = globals()["EDGE_WEAR_DIFF"] if precise else max(globals()["EDGE_WEAR_DIFF"], IMPRECISE_DIFF)
+    PRESSURE_DIFF = globals()["PRESSURE_DIFF"] if precise else max(globals()["PRESSURE_DIFF"], IMPRECISE_DIFF)
     i, c, o = mm["inner"], mm["center"], mm["outer"]
     if o - i >= EDGE_WEAR_DIFF and i <= c:
         return {"code": "inner_wear", "title": "Desgaste desproporcionado en el interior",
@@ -83,7 +92,7 @@ def tyre_report(position: str, tyre: dict) -> dict:
     elif status == "plan":
         findings.append({"level": "plan", "text": f"{mm_es(min_mm)} mm: planificar el cambio en los próximos meses."})
 
-    pattern = wear_pattern(mm)
+    pattern = wear_pattern(mm, tyre.get("tread_source"))
     if pattern and pattern["advice"]:
         findings.append({"level": "plan", "text": f"{pattern['title']}. {pattern['advice']}"})
 
