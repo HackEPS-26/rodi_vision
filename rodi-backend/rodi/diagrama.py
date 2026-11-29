@@ -76,7 +76,7 @@ def generar_svg(ficha: FichaEntrada) -> str:
     marcadores = ""
     for d, (px, py) in zip(danos, puntos):
         color = COLORES.get(d.tipo, "#546E7A")
-        if d.estado == "revisar":  # hueco y discontinuo: posible daño, a confirmar
+        if d.estado == "revision_humana":  # hueco y discontinuo: posible daño, a confirmar
             circulo = (f'<circle cx="{px:.0f}" cy="{py:.0f}" r="{R}" fill="#fff" stroke="{color}" '
                        f'stroke-width="3" stroke-dasharray="4 3"/>')
             color_num = color
@@ -97,7 +97,7 @@ def generar_svg(ficha: FichaEntrada) -> str:
         y = y0 + i * 22
         color = COLORES.get(d.tipo, "#546E7A")
         texto = f"{NOMBRES.get(d.tipo, d.tipo)} · {d.pieza or d.zona.replace('_', ' ')}"
-        revisar = d.estado == "revisar"
+        revisar = d.estado == "revision_humana"
         leyenda += (
             (f'<circle cx="{CX1 - 40}" cy="{y - 4}" r="9" fill="#fff" stroke="{color}" '
              f'stroke-width="2.5" stroke-dasharray="3 2"/>' if revisar else
@@ -105,7 +105,7 @@ def generar_svg(ficha: FichaEntrada) -> str:
             + f'<text x="{CX1 - 40}" y="{y}" font-size="11" font-weight="700" '
             f'fill="{color if revisar else "#fff"}" text-anchor="middle">{d.id}</text>'
             f'<text x="{CX1 - 22}" y="{y}" font-size="14" fill="#202124">{escape(texto)}'
-            + ('<tspan fill="#80868b"> (a revisar)</tspan>' if revisar else '') + '</text>'
+            + ('<tspan fill="#80868b"> (revisión humana)</tspan>' if revisar else '') + '</text>'
         )
     if not ficha.danos:
         leyenda = (f'<text x="{ANCHO / 2}" y="{y0}" font-size="14" fill="#1e8e3e" '

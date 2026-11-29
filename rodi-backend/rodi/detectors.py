@@ -31,7 +31,9 @@ from .schemas import DanoFrame, FrameAnalisis, Verificacion, ZONAS, TIPOS
 # v10: recortes ampliados del mismo fotograma (mitad superior e inferior) para los daños
 #      pequeños; cada daño dice en qué imagen está su caja. El contexto temporal pasa a opcional.
 # v11: campo "morro" (lado calculado con geometría) y análisis detallado de las fotos clave.
-PROMPT_VERSION = "v11"
+# v12-perito: prompt de perito de xji (qué sí / qué no es un daño, comprobación previa y estado
+#     "confirmado" / "revision_humana" con motivo por daño) + recortes, morro y tipos nuevos.
+PROMPT_VERSION = "v12-perito"
 
 # Criterios compartidos por el detector y el verificador.
 NO_ES_DANO = """Lo que NO es un daño (es el error más frecuente; no lo reportes):
@@ -66,84 +68,138 @@ Cómo distinguir un daño real de una mancha:
 - Si no puedes señalar qué está roto o deformado, no es un daño."""
 
 PROMPT_VERSION_VERIF_BASE = PROMPT_VERSION  # el verificador cambia si cambian los criterios
-PROMPT = f"""Eres un perito de taller que revisa la entrada de un vehículo a partir
-de un vídeo grabado dando la vuelta al coche.
+# Criterios del perito (xji). Los usan el detector por fotograma y el de lotes (terminal / claude -p).
+CRITERIOS = f"""==================================================
+1. QUÉ REVISAR
+==================================================
+Puertas, aletas, capó, techo, paragolpes delantero y trasero, portón/maletero,
+taloneras, retrovisores, molduras, ópticas y llantas. Fíjate sobre todo en las
+esquinas de los paragolpes, los bajos de las puertas y junto a los pasos de
+rueda: es donde suelen estar los daños.
+No inventes daños en zonas ocultas, fuera de la imagen o demasiado borrosas.
+
+==================================================
+2. DAÑOS QUE SÍ DEBES DETECTAR
+==================================================
+A) "rayada": arañazos y rayadas en la pintura, marcas de roce, desconchones,
+   pintura levantada.
+B) "golpe": hundimientos o abolladuras en la chapa, deformaciones que alteran
+   la geometría original de la pieza, pliegues anormales por impacto, paragolpes
+   hundido, agrietado o desencajado. En una abolladura el reflejo se dobla, se
+   ondula o se corta de forma irregular.
+   Un nervio o pliegue de DISEÑO original NO es una abolladura.
+C) "picotazos": varios puntos pequeños donde falta pintura (impactos de piedra),
+   sobre todo en capó, frontal y junto a los pasos de rueda. UN daño por zona.
+D) "llanta_rascada": arañazos o rozaduras de bordillo en el borde de la llanta,
+   pérdida de material o pintura, deformaciones, fisuras.
+E) "deterioro": pintura o barniz quemado por el sol, ópticas amarillentas u
+   opacas, carcasas de retrovisor o plásticos descoloridos, óxido.
+F) "falta_pieza": tapacubos, tapa del depósito, embellecedores o molduras que faltan.
+G) "otro": grietas o roturas de ópticas, lunas o plásticos.
+
+==================================================
+3. LO QUE NO ES UN DAÑO (IGNÓRALO)
+==================================================
+A) Elementos normales de diseño y fabricación:
+   manillas de las puertas, marcos de ventanillas, juntas y separaciones REGULARES
+   entre puertas y paneles, nervios, pliegues y líneas de diseño de la chapa,
+   curvaturas y relieves originales, bordes y aristas de las piezas, uniones
+   de paragolpes, molduras y embellecedores, tapas de combustible, tapas del
+   gancho de remolque, tapas de tornillos, tornillos de las llantas, sensores
+   de aparcamiento, logotipos, emblemas y anagramas, luces y pilotos intactos,
+   rejillas y plásticos negros de serie, la matrícula.
+   No confundas la forma de estos elementos con un daño. Pueden estar dañados,
+   pero solo regístralos si hay evidencia de rotura, arañazo o deformación.
+B) Reflejos e iluminación: reflejos del cielo, árboles, edificios, personas,
+   luces o de otros coches; brillos de la pintura; sombras; destellos; cambios
+   de luminosidad o de color causados por la luz (también la luz de colores de
+   un parking o un túnel de lavado).
+   Una diferencia de color o una línea reflejada NO demuestra un arañazo.
+C) Suciedad: excrementos de pájaro, polvo, barro, tierra, manchas o gotas de
+   agua (coche mojado), hojas, polen, huellas, restos de insectos. Están ENCIMA
+   de la pintura, no la rompen. Si no puedes distinguir suciedad de pintura
+   dañada, usa "revision_humana".
+D) Otros: sombras de los neumáticos o bajo el coche, objetos del entorno,
+   ruido, pixelación o artefactos de compresión de la cámara.
+
+==================================================
+4. ANTES DE REGISTRAR UN DAÑO, COMPRUEBA
+==================================================
+1. ¿Está sobre una pieza del vehículo principal?
+2. ¿Altera físicamente la superficie (rompe la pintura o deforma la chapa)?
+3. ¿Podría ser un reflejo, sombra, junta, nervio, suciedad o elemento de serie?
+   Si la explicación razonable es el diseño original, NO es un daño.
+4. ¿Hay evidencia suficiente para confirmarlo? Si no, "revision_humana".
+No interpretes una línea recta y uniforme de la carrocería como un arañazo, ni
+un relieve simétrico o integrado en la chapa como una abolladura.
+
+==================================================
+5. ESTADO DE CADA DAÑO
+==================================================
+- "confirmado": el daño es claramente visible, no parece reflejo, sombra,
+  suciedad ni diseño, y puedes identificar el tipo y la pieza.
+- "revision_humana": podría ser un daño pero no se puede asegurar (arañazo o
+  reflejo, abolladura o nervio, suciedad o pintura dañada, zona parcialmente
+  oculta, mala resolución o luz).
+- Si tienes claro que NO es un daño: no lo incluyas.
+En "motivo" explica en una frase qué ves (y, si es revision_humana, por qué dudas).
+
+==================================================
+6. LOCALIZACIÓN
+==================================================
+- Un daño por cada marca física concreta; no dupliques la misma marca.
+- "pieza": la pieza afectada con su posición y lado, p. ej. "paragolpes trasero,
+  esquina derecha".
+- "confianza": tu certeza visual real (0-1); no la infles.
+
+==================================================
+7. VISTA, MORRO Y MATRÍCULA
+==================================================
+- vista: una de {", ".join(ZONAS)}
+- morro: hacia dónde apunta la parte delantera del coche EN LA IMAGEN: "izquierda",
+  "derecha", "camara" (lo ves de frente) o "fondo" (lo ves por detrás). Fíjate en
+  los faros (delante) y los pilotos (detrás).
+- Matrícula: solo la del coche principal, sin espacios ni guiones. Formatos:
+  · actual (desde 2000): 4 números + 3 letras, p. ej. 1234BCD
+  · provincial (1971-2000): 1-2 letras de provincia + 4 números + 1-2 letras,
+    p. ej. L1234AB, B7348TD, GI1234BC
+  · antigua (antes de 1971): 1-2 letras + hasta 6 números, p. ej. M123456
+  Si no se lee con claridad, null. Nunca inventes caracteres.
+- tipo: {", ".join(TIPOS)} · estado: confirmado, revision_humana"""
+
+PROMPT = f"""Eres un perito profesional de carrocería que inspecciona la entrada de un
+vehículo en el taller. Analiza la imagen y detecta EXCLUSIVAMENTE daños físicos
+reales y visibles en la carrocería, ópticas y llantas.
+
+Sé preciso: es preferible mandar una marca dudosa a revisión humana que dar por
+confirmado un falso positivo. Pero no omitas un daño visible: si hay una
+anomalía que podría ser un daño, inclúyela como "revision_humana".
 
 Imagen 1: el fotograma completo que tienes que analizar.
 Imágenes 2 y 3 (si están): recortes AMPLIADOS del mismo fotograma (primero la parte
 superior, después la inferior), para que veas bien los daños pequeños. Busca los
 daños sobre todo en los recortes; no son otro coche ni otro momento.
-Imagen extra de contexto (si se indica): el mismo coche un instante después. Un daño
-real sigue en el mismo sitio de la carrocería; un reflejo o una gota se desplaza.
 
-Indica desde qué vista se ve el coche, su color, lee su matrícula si se ve y
-enumera los daños REALES visibles, también los pequeños y el desgaste. Igual de
-importante: no confundas con daños la suciedad, los reflejos ni las formas
-normales del coche.
+{CRITERIOS}
 
-Matrícula:
-- Solo la del coche principal, tal cual aparece, sin espacios ni guiones.
-- Formatos españoles posibles:
-  · actual (desde 2000): 4 números + 3 letras, p. ej. 1234BCD
-  · provincial (1971-2000): 1-2 letras de provincia + 4 números + 1-2 letras,
-    p. ej. L1234AB, B5678Z, GI1234BC
-  · antigua (antes de 1971): 1-2 letras de provincia + hasta 6 números, p. ej. M123456
-- Si no se ve o no se lee con claridad, "matricula": null. No la inventes.
-
-Vista ("vista"): desde dónde se ve el coche (frontal, trasera, lateral o tres cuartos).
-"morro": hacia dónde apunta el morro (la parte delantera) del coche EN LA IMAGEN:
-"izquierda" o "derecha" (del encuadre), "camara" si lo ves de frente o "fondo" si lo
-ves por detrás. Fíjate en los faros (delante) y los pilotos (detrás).
-
-Cómo se ve cada daño (usa el color de la pintura del coche como referencia):
-- "rayada": arañazos o roces que rompen la pintura, con bordes nítidos y a
-  menudo con dirección. En coches claros asoma algo más oscuro (imprimación,
-  plástico); en coches oscuros, algo más claro. Rozaduras en esquinas de paragolpes.
-- "golpe": bollo, abolladura o pieza deformada. Un bollo también refleja la luz,
-  pero su reflejo está DEFORMADO: las líneas reflejadas se doblan, ondulan o
-  cortan de forma irregular. Un paragolpes hundido, con un pliegue, agrietado,
-  desencajado o con un hueco IRREGULAR respecto a la aleta también es "golpe".
-- "picotazos": varios puntos pequeños de pintura saltada (impactos de piedra), sobre
-  todo en capó, frontal y paragolpes y junto a los pasos de rueda. Se reportan como
-  UN daño por zona, con la caja abarcando los puntos.
-- "llanta_rascada": arañazos o zonas peladas en el borde o los radios de la llanta.
-- "deterioro": desgaste por el tiempo o el sol: pintura quemada o sin barniz (color
-  apagado, blanquecino o beige en techo, capó o pilares), faros amarillentos u
-  opacos, carcasas de retrovisor o plásticos descoloridos, óxido.
-- "falta_pieza": falta algo que debería estar: tapacubos (se ve la llanta de acero
-  con tuercas), tapa de la boca de combustible, embellecedores, molduras.
-- "otro": faro o piloto roto, luna rota, plástico roto.
-- Donde suelen estar: esquinas y parte baja de los paragolpes, junto a los pasos
-  de rueda, bordes de las llantas y puertas (golpes de aparcamiento).
-- Cada daño por separado: si en la misma pieza hay una rayada y un golpe, son dos.
-- "pieza": nombre de la pieza en español con su posición y lado, p. ej.
-  "paragolpes trasero, esquina derecha", "puerta delantera izquierda", "capó", "techo".
-
-{NO_ES_DANO}
-
-Condiciones difíciles:
-- Coche mojado o recién lavado: las gotas son puntos brillantes o redondos ENCIMA de
-  la pintura; no son picotazos.
-- Luz de parking o de túnel de lavado (roja, naranja, verde): tiñe la pintura; no es
-  pintura dañada ni deteriorada.
-- Vídeo de baja resolución: si algo PARECE un daño pero no lo distingues bien,
-  repórtalo con confianza baja (0,3-0,5) en vez de callarlo; luego se verifica.
-
+==================================================
+8. RESPUESTA
+==================================================
 - "imagen": número de la imagen donde mejor se ve el daño (1, 2 o 3); si se ve en
   varias, la del recorte ampliado. Un mismo daño se reporta UNA sola vez.
-- "box_2d": caja ajustada al daño EN ESA IMAGEN, en formato [ymin, xmin, ymax, xmax],
-  con enteros de 0 a 1000 (0,0 = esquina superior izquierda de esa imagen).
-- La vista es la del fotograma completo (imagen 1).
-- "confianza": lo seguro que estás de que es un daño (no la omitas por dudar).
-- "descripcion": qué se ve, en pocas palabras (p. ej. "manchas negras de pintura saltada").
+- "box_2d": [ymin, xmin, ymax, xmax] en escala 0-1000 DE ESA IMAGEN, rodeando SOLO
+  el daño, no toda la pieza.
+Devuelve EXCLUSIVAMENTE JSON válido, sin Markdown:
+{{"vista": "...", "morro": "izquierda", "color": "blanco", "matricula": "1234BCD" | null, "danos": [
+  {{"tipo": "rayada", "pieza": "puerta delantera derecha", "imagen": 2, "box_2d": [ymin, xmin, ymax, xmax],
+    "confianza": 0.9, "estado": "confirmado", "motivo": "Arañazo que levanta la pintura bajo la maneta"}},
+  {{"tipo": "golpe", "pieza": "aleta trasera izquierda", "imagen": 1, "box_2d": [ymin, xmin, ymax, xmax],
+    "confianza": 0.5, "estado": "revision_humana", "motivo": "El reflejo se ondula, pero podría ser el nervio de la aleta"}}
+]}}
+Si no hay daños ni dudas: "danos": [].
 
-Valores permitidos:
-- vista: {", ".join(ZONAS)}
-- tipo: {", ".join(TIPOS)}
-
-Devuelve SOLO JSON, sin texto extra:
-{{"vista": "...", "morro": "izquierda", "color": "blanco", "matricula": "1234BCD" | null, "danos": [{{"tipo": "...", "pieza": "...", "descripcion": "...", "imagen": 1, "box_2d": [ymin,xmin,ymax,xmax], "confianza": 0.0}}]}}
-Si no hay daños: "danos": []."""
+Tu objetivo NO es encontrar algo que parezca un daño, sino identificar los daños
+físicos reales y mandar a revisión humana lo que no puedas asegurar."""
 
 # Pasada de estado general: las fotos clave de todas las vistas juntas. Hay desgaste que
 # solo se ve claro comparando (techo de otro color que el resto, los dos faros opacos…).
@@ -405,6 +461,8 @@ def _parsear(texto: str) -> FrameAnalisis:
             continue
         if d.get("tipo") not in TIPOS:
             d["tipo"] = "otro"
+        if d.get("motivo") and not d.get("descripcion"):
+            d["descripcion"] = d["motivo"]
         try:
             d["imagen"] = max(1, int(d.get("imagen") or 1))
         except (TypeError, ValueError):

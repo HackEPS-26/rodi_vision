@@ -32,6 +32,8 @@ from .schemas import Dano, FichaEntrada, ZONAS
 WORKERS = int(os.getenv("RODI_WORKERS", "8"))          # llamadas simultáneas al LLM
 VENTANA_S = float(os.getenv("RODI_VENTANA_S", "1.5"))  # 1 fotograma por cada X segundos
 MAX_LADO = int(os.getenv("RODI_MAX_LADO", "1280"))     # px del lado mayor enviado al LLM
+# Tope por vídeo (cuota de la API): en vídeos largos se amplía la ventana (xji).
+MAX_FRAMES = int(os.getenv("RODI_MAX_FRAMES", "30"))
 CONTEXTO_S = float(os.getenv("RODI_CONTEXTO_S", "0.5"))  # segundos hasta el fotograma de contexto
 CONTEXTO_LADO = int(os.getenv("RODI_CONTEXTO_LADO", "768"))  # el contexto va más pequeño (menos tokens)
 
@@ -246,6 +248,10 @@ def _corregir_lados(r):
     elif v in ("frontal", "trasera"):
         for d in r.danos:
             t = _txt(d.pieza)
+            # Piezas centrales (portón, capó, techo...): «a la izquierda del logo» es una posición
+            # relativa, no el lado del coche. Solo se corrigen esquinas y piezas laterales.
+            if any(k in t for k in _CENTRO) and not any(k in t for k in _LATERALES + _ESQUINAS):
+                continue
             if not d.caja or not (any(k in t for k in _LATERALES + _ESQUINAS) or re.search(r"izquierd|derech", t)):
                 continue
             cx = (d.caja[0] + d.caja[2]) / 2
@@ -275,10 +281,26 @@ def _suavizar_lados(resultados, ventana: int = 2) -> None:
 
 
 def _pieza_clave(pieza: str) -> str:
-    """'Paragolpes_delantero' / 'parachoques delantero derecho' -> misma clave."""
+    """'Paragolpes_delantero' / 'parachoques delantero derecho' -> misma clave.
+
+    Pieza (dos primeras palabras) + lado + si es la parte central: así «paragolpes trasero,
+    centro» y «paragolpes trasero, esquina derecha» son dos daños distintos, pero «paragolpes
+    trasero derecho» y «paragolpes trasero, esquina derecha» siguen siendo el mismo."""
     t = unicodedata.normalize("NFKD", pieza or "").encode("ascii", "ignore").decode().lower()
     t = t.replace("_", " ").replace("parachoques", "paragolpes").replace("capot", "capo")
-    return " ".join(t.split()[:2])
+    t = re.sub(r"[^a-z0-9 ]", " ", t)
+    base = " ".join(t.split()[:2])
+    lado = "izq" if "izquierd" in t else "der" if "derech" in t else ""
+    centro = "centro" if re.search(r"\bcentr|\bmatricula\b|\bmedio\b", t) and not lado else ""
+    return " ".join(x for x in (base, lado, centro) if x)
+
+
+def _misma_pieza(a: str, b: str) -> bool:
+    """Misma clave, o la misma pieza sin precisar en una de las dos ('paragolpes trasero')."""
+    if a == b:
+        return True
+    ba, bb = " ".join(a.split()[:2]), " ".join(b.split()[:2])
+    return ba == bb and (a == ba or b == bb)
 
 
 def agrupar(detecciones, ventana_s: float = 3.0) -> list[dict]:
@@ -294,7 +316,7 @@ def agrupar(detecciones, ventana_s: float = 3.0) -> list[dict]:
         # Mismo tipo y misma pieza, seguidos en el tiempo. La vista no se exige si la pieza
         # se sabe: al rodear el coche, un daño en la esquina pasa de "frontal" a "tres cuartos".
         g = next((g for g in grupos
-                  if g["tipo"] == d.tipo and g["pieza"] == pieza and (pieza or g["zona"] == vista)
+                  if g["tipo"] == d.tipo and _misma_pieza(g["pieza"], pieza) and (pieza or g["zona"] == vista)
                   # el desgaste y las piezas que faltan son del coche entero: se juntan en todo el vídeo
                   and (frame.t - g["ultimo_t"] <= ventana_s or (pieza and d.tipo in ("deterioro", "falta_pieza")))
                   and all(f.idx != frame.idx for f, _ in g["items"])), None)
@@ -329,6 +351,7 @@ def analizar_imagenes(rutas: list[str], detector, salida_dir: str = "salida",
 def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
               min_apariciones, seleccionar=True, matricula=None) -> FichaEntrada:
     ventana = getattr(detector, "ventana_s", VENTANA_S)  # un detector lento puede pedir menos fotogramas
+    ventana = max(ventana, duracion / max(1, MAX_FRAMES))
     elegidos = elegir_nitidos(frames, ventana_s=ventana) if seleccionar else frames
 
     # Llamadas al detector en paralelo: el tiempo total pasa de
@@ -432,7 +455,9 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
         con_caja = [x for x in g["items"] if x[1].caja]
         if not con_caja:  # el modelo no supo señalar dónde está: no es fiable
             continue
-        candidatos.append((g, *max(con_caja, key=lambda x: (x[1].confianza, x[0].nitidez))))
+        # Mejor aparición: confirmada antes que dudosa, luego confianza y nitidez (xji)
+        candidatos.append((g, *max(con_caja, key=lambda x: (x[1].estado == "confirmado", x[1].confianza,
+                                                            x[0].nitidez))))
 
     # Segunda opinión: confirma, deja "a revisar" o descarta lo que claramente no es un daño.
     candidatos, descartados = _verificar(candidatos, detector, out, color)
@@ -475,10 +500,12 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
             cv2.imwrite(str(detalle), _ampliar(_recortar(frame.img, d.caja, margen=0.6)))
         general = g.get("origen") == "estado_general"
         if general:
-            estado = "confirmado" if d.confianza >= UMBRAL_CONFIRMADO else "revisar"
+            estado = "confirmado" if d.confianza >= UMBRAL_CONFIRMADO else "revision_humana"
+        elif v is not None:  # con segunda opinión (RODI_VERIFICAR=1)
+            estado = "confirmado" if v.probabilidad >= UMBRAL_CONFIRMADO else "revision_humana"
         else:
-            prob = v.probabilidad if v is not None else d.confianza  # sin verificador: la confianza del detector
-            estado = "confirmado" if prob >= UMBRAL_CONFIRMADO else "revisar"
+            # El perito decide en cada fotograma (xji): si algún fotograma lo ve claro, queda confirmado
+            estado = "confirmado" if any(x[1].estado == "confirmado" for x in g["items"]) else "revision_humana"
         danos.append(Dano(
             id=n, zona=g["zona"], tipo=g["tipo"], pieza=d.pieza, origen="estado_general" if general else "fotograma",
             instante_s=round(frame.t, 2),
@@ -488,7 +515,8 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
             posicion=calcular_posicion(g["zona"], d.pieza),
             estado=estado,
             probabilidad=round(v.probabilidad, 2) if v else None,
-            nota=(v.motivo if v and v.motivo else d.descripcion),
+            nota=(v.motivo if v and v.motivo else (d.motivo or d.descripcion)),
+            motivo=d.motivo or d.descripcion or None,
         ))
 
     principales = [z for z in ZONAS if z != "desconocida"]
@@ -508,7 +536,9 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
     return ficha
 
 
-VERIFICAR = os.getenv("RODI_VERIFICAR", "1") != "0"
+# Segunda opinión: desactivada por defecto (xji). El prompt "perito" ya manda lo dudoso a
+# revisión humana y el verificador descartaba daños reales. RODI_VERIFICAR=1 para activarla.
+VERIFICAR = os.getenv("RODI_VERIFICAR", "0") != "0"
 # probabilidad >= UMBRAL_CONFIRMADO -> "confirmado"; entre ambos -> "revisar"; < UMBRAL_DESCARTE -> fuera
 UMBRAL_CONFIRMADO = float(os.getenv("RODI_UMBRAL_CONFIRMADO", "0.65"))
 UMBRAL_DESCARTE = float(os.getenv("RODI_UMBRAL_DESCARTE", "0.4"))

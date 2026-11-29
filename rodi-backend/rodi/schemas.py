@@ -17,6 +17,8 @@ TIPOS = ["rayada", "golpe", "picotazos", "llanta_rascada", "deterioro", "falta_p
 
 Zona = Literal[tuple(ZONAS)]  # type: ignore[valid-type]
 Tipo = Literal[tuple(TIPOS)]  # type: ignore[valid-type]
+# "confirmado": evidencia visual clara · "revision_humana": posible daño, que lo mire una persona (xji)
+Estado = Literal["confirmado", "revision_humana"]
 
 
 class DanoFrame(BaseModel):
@@ -27,6 +29,14 @@ class DanoFrame(BaseModel):
     caja: Optional[list[float]] = None       # [x1, y1, x2, y2] normalizada 0-1
     imagen: int = 1                          # en qué imagen de la consulta está la caja (1 = fotograma completo)
     confianza: float = Field(ge=0, le=1)
+    estado: Estado = "confirmado"            # lo decide el propio detector (prompt "perito")
+    motivo: Optional[str] = None             # qué se ve / por qué necesita revisión
+
+    @field_validator("estado", mode="before")
+    @classmethod
+    def _normalizar_estado(cls, v):
+        v = str(v or "confirmado").strip().lower().replace(" ", "_")
+        return "confirmado" if v.startswith("confirm") else "revision_humana"
 
     @field_validator("caja", mode="before")
     @classmethod
@@ -104,9 +114,10 @@ class Dano(BaseModel):
     foto_detalle: Optional[str] = None        # zoom del daño (apoyo)
     posicion: Optional[Posicion] = None       # para el diagrama 2D / 3D
     # "confirmado": el verificador lo ve claro · "revisar": dudoso, que lo confirme el recepcionista
-    estado: Literal["confirmado", "revisar"] = "confirmado"
+    estado: Estado = "confirmado"
     probabilidad: Optional[float] = None      # según el verificador (None si no se verificó)
     nota: str = ""                            # qué ve el verificador en la zona
+    motivo: Optional[str] = None              # qué ve el detector y, si es revisión humana, por qué duda
     origen: Literal["fotograma", "estado_general"] = "fotograma"  # estado_general: visto con las fotos clave juntas
 
 

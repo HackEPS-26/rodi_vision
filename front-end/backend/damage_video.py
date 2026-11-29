@@ -81,8 +81,10 @@ def _frame_schema():
                         "imagen": {"type": "INTEGER"},
                         "box_2d": {"type": "ARRAY", "items": {"type": "INTEGER"}},
                         "confianza": {"type": "NUMBER"},
+                        "estado": {"type": "STRING", "enum": ["confirmado", "revision_humana"]},
+                        "motivo": {"type": "STRING"},
                     },
-                    "required": ["tipo", "pieza", "imagen", "box_2d", "confianza"],
+                    "required": ["tipo", "pieza", "imagen", "box_2d", "confianza", "estado", "motivo"],
                 },
             },
         },
@@ -221,7 +223,7 @@ CLAUDE_BATCH = int(os.environ.get("CLAUDE_VIDEO_LOTE", "8"))  # fotogramas por c
 def _batch_prompt(items: list) -> str:
     """Las instrucciones son las mismas del detector (tipos de daño, lo que NO es un daño...),
     adaptadas a varios fotogramas por consulta."""
-    criterios = rdet.PROMPT[rdet.PROMPT.index("Matrícula:"):rdet.PROMPT.index("- \"imagen\":")]
+    criterios = rdet.CRITERIOS  # criterios del perito (xji), los mismos que el detector por fotograma
     lista = "\n".join(f"- Fotograma {n}: f{n:02d}_completo.jpg y f{n:02d}_zoom.jpg (segundo {t} del vídeo)"
                       for n, (_, _, t) in enumerate(items, 1))
     return f"""Eres un perito de taller que revisa la entrada de un vehículo a partir de un vídeo
@@ -236,7 +238,7 @@ EN LA IMAGEN ("morro": izquierda, derecha, camara o fondo), el color, la matríc
 daños REALES visibles, también los pequeños y el desgaste. Si un daño se ve en varios fotogramas,
 repórtalo en cada uno donde se vea. Igual de importante: no confundas con daños la suciedad,
 los reflejos ni las formas normales del coche (los reflejos se mueven de un fotograma a otro;
-un daño sigue en el mismo sitio de la chapa).
+un daño sigue en el mismo sitio de la chapa). Lo que no puedas asegurar, como "revision_humana".
 
 {criterios}
 - "imagen": 1 si la caja es del "_completo", 2 si es del "_zoom" (preferible para los daños pequeños).
