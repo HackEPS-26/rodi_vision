@@ -95,6 +95,18 @@
   .sigs span { font-weight: 500; color: var(--muted); font-size: .76rem; }
   @media print { .dd, .sign { break-inside: avoid; } }
 
+  /* ---------- Esperando a la IA ---------- */
+  .waiting h2 { margin: 0 0 6px; }
+  .wbar { height: 12px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: 12px; }
+  .wbar span { display: block; height: 100%; background: var(--yellow); border-radius: 999px; transition: width .6s ease; }
+  .wlist { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-direction: column; gap: 8px; }
+  .wlist li { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .wlist i { width: 20px; height: 20px; border-radius: 50%; flex: none; display: grid; place-items: center; font-style: normal; font-size: .75rem; font-weight: 900;
+    border: 3px solid var(--line); border-top-color: var(--yellow); animation: wspin .8s linear infinite; }
+  .wlist .w-done i { animation: none; border: 0; background: var(--ok); color: #fff; }
+  .wlist .w-error i { animation: none; border: 0; background: var(--change); color: #fff; }
+  @keyframes wspin { to { transform: rotate(360deg); } }
+
   /* ---------- 3D ---------- */
   .car3d-card { padding: 0; overflow: hidden; height: 320px; background: var(--charcoal); box-shadow: 0 14px 34px rgba(20, 20, 24, .28); }
   .car3d-card #car3d { height: 100%; }
@@ -258,6 +270,20 @@ async function main() {
     r = await res.json();
   } catch (e) {
     el.innerHTML = `<div class="card error">No se ha podido cargar el informe. ${esc(e.message)}</div>`;
+    return;
+  }
+  // La IA todavía analiza (medida, desgaste, vídeo): esperar con una barra de progreso
+  const PR = r.processing;
+  if (PR && !PR.ready) {
+    const pct = PR.total ? Math.round(100 * PR.done / PR.total) : 0;
+    el.innerHTML = `<section class="card waiting">
+      <h2>Preparando tu informe…</h2>
+      <p class="muted">Estamos terminando de revisar tu vehículo (${esc(r.plate)}). Esta página se actualiza sola.</p>
+      <div class="wbar"><span style="width:${Math.max(4, pct)}%"></span></div>
+      <p class="muted" style="margin:6px 0 0">${PR.done} de ${PR.total} análisis listos</p>
+      <ul class="wlist">${PR.tasks.map((t) => `<li class="w-${t.status}"><i>${t.status === "pending" ? "" : t.status === "error" ? "!" : "✓"}</i>${esc(t.label)}</li>`).join("")}</ul>
+    </section>`;
+    setTimeout(main, 4000);
     return;
   }
   const v = r.vehicle || {}, T = r.tyres, P = r.photos || { sizes: [], tread: {} };

@@ -667,23 +667,49 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
     reload();
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Mientras la IA analiza el vídeo de 360°, refrescar cada 4 s
+  // Mientras la IA termina sus análisis (medida, desgaste, vídeo) refrescar cada 3 s.
+  // El informe no se enseña hasta que todo está listo.
   const videoBusy = insp?.video_analysis?.status === "analyzing";
+  const proc = insp?.processing;
+  const busy = !!proc && !proc.ready;
   useEffect(() => {
-    if (!videoBusy) return;
+    if (!busy) return;
     const t = setInterval(() => {
       Promise.all([api.inspection(id), api.report(id)]).then(([i, r]) => {
         setInsp(i);
         setReport(r);
-        if (i.video_analysis?.status === "done") buzz("ok");
+        if (i.processing?.ready) buzz("ok");
       }, () => {});
-    }, 4000);
+    }, 3000);
     return () => clearInterval(t);
-  }, [videoBusy, id]);
+  }, [busy, id]);
 
   if (error) return <p className="error">{error}</p>;
   if (!insp || !report) return <p className="muted">Cargando…</p>;
   const finished = insp.status === "completed";
+
+  if (busy && finished) {
+    return (
+      <div className="stack">
+        <ProcessingPanel proc={proc} plate={insp.plate} />
+        <Car3D
+          body={report.vehicle?.body_type}
+          model3d={report.vehicle?.model3d}
+          color={report.vehicle?.color_hex}
+          wheels={wheelsFromReport(report)}
+          sizeLabel={sizeFromReport(report)}
+          scanning
+          hud={`${insp.plate} · preparando informe`}
+          height={220}
+        />
+        <ActionBar>
+          <button className="btn primary" onClick={onNew}>
+            Empezar otra inspección
+          </button>
+        </ActionBar>
+      </div>
+    );
+  }
 
   return (
     <div className="stack">
@@ -753,6 +779,36 @@ function InspectionView({ id, finished: justFinished, onContinue, onNew }) {
         )}
       </ActionBar>
     </div>
+  );
+}
+
+// Barra de progreso: el informe espera a que terminen todos los análisis de la IA
+function ProcessingPanel({ proc, plate }) {
+  const pct = proc.total ? Math.round((100 * proc.done) / proc.total) : 0;
+  return (
+    <section className="card processing">
+      <div className="proc-head">
+        <span className="spinner" />
+        <div>
+          <b>Preparando el informe…</b>
+          <small>
+            {plate} · {proc.done} de {proc.total} análisis listos. El informe aparecerá aquí solo cuando la IA termine.
+          </small>
+        </div>
+      </div>
+      <div className="proc-bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100">
+        <span style={{ width: `${Math.max(4, pct)}%` }} />
+      </div>
+      <ul className="proc-list">
+        {proc.tasks.map((t) => (
+          <li key={t.key} className={`pt-${t.status}`}>
+            <i>{t.status === "pending" ? "" : t.status === "error" ? "!" : "✓"}</i>
+            {t.label}
+            <small>{t.status === "pending" ? "analizando…" : t.status === "error" ? "con error (se puede repetir)" : "listo"}</small>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

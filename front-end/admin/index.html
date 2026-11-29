@@ -617,7 +617,7 @@ function renderInspections() {
     return `<div class="card insp ${st(s.report_status)}">
       <div class="insp-top">
         <div class="txt">
-          <div class="muted">${fdate(s.created_at)} · ${s.measured}/4 ruedas medidas${s.has_video ? (s.video_status === "analyzing" ? " · analizando vídeo…" : s.damages ? ` · <b>${s.damages} daño${s.damages > 1 ? "s" : ""} en carrocería</b>` : s.video_status === "done" ? " · carrocería sin daños" : " · con vídeo") : ""} ${s.status !== "completed" ? '<span class="tag">En curso</span>' : ""}</div>
+          <div class="muted">${fdate(s.created_at)} · ${s.measured}/4 ruedas medidas${s.processing && !s.processing.ready ? ` · <b>IA analizando (${s.processing.done}/${s.processing.total})</b>` : ""}${s.has_video ? (s.video_status === "analyzing" ? " · analizando vídeo…" : s.damages ? ` · <b>${s.damages} daño${s.damages > 1 ? "s" : ""} en carrocería</b>` : s.video_status === "done" ? " · carrocería sin daños" : " · con vídeo") : ""} ${s.status !== "completed" ? '<span class="tag">En curso</span>' : ""}</div>
           <div class="hl">${esc(s.headline)}</div>
         </div>
         <span class="pill">${esc(statusLabel(s))}</span>

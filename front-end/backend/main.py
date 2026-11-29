@@ -109,7 +109,7 @@ def load(inspection_id: str) -> dict:
 
 
 def save(insp: dict) -> None:
-    data = {k: v for k, v in insp.items() if k not in ("id", "plate", "created_at", "status")}
+    data = {k: v for k, v in insp.items() if k not in ("id", "plate", "created_at", "status", "processing")}
     with db() as c:
         c.execute(
             "UPDATE inspections SET plate = ?, status = ?, data = ? WHERE id = ?",
@@ -234,6 +234,37 @@ class VehicleIn(BaseModel):
     notes: Optional[str] = None
 
 
+POS_LABELS = {"front_left": "Delantera izquierda", "front_right": "Delantera derecha",
+              "rear_left": "Trasera izquierda", "rear_right": "Trasera derecha"}
+
+
+def processing_tasks(insp: dict) -> list:
+    """Análisis de IA de la inspección y su estado (para la barra de progreso antes del informe).
+    status: pending (en marcha) | done | error."""
+    tasks = []
+    st = lambda v: "pending" if v == "analyzing" else ("error" if v == "error" else "done")  # noqa: E731
+    for axle, e in (insp.get("sizes") or {}).items():
+        if e.get("status"):
+            tasks.append({"key": f"size_{axle}", "label": "Medida de las traseras" if axle == "rear" else "Medida del neumático",
+                          "status": st(e["status"])})
+    for pos in POSITIONS:
+        t = insp["tyres"].get(pos) or {}
+        if t.get("tread_status"):
+            tasks.append({"key": f"tread_{pos}", "label": f"Desgaste · {POS_LABELS[pos]}", "status": st(t["tread_status"])})
+        if t.get("sidewall_status") == "analyzing":
+            tasks.append({"key": f"sidewall_{pos}", "label": f"Flanco · {POS_LABELS[pos]}", "status": "pending"})
+    va = insp.get("video_analysis") or {}
+    if va.get("status") in ("analyzing", "done", "error"):
+        tasks.append({"key": "video", "label": "Vuelta 360° · daños de carrocería", "status": st(va["status"])})
+    return tasks
+
+
+def processing_state(insp: dict) -> dict:
+    tasks = processing_tasks(insp)
+    done = sum(1 for t in tasks if t["status"] != "pending")
+    return {"tasks": tasks, "done": done, "total": len(tasks), "ready": done == len(tasks)}
+
+
 def inspection_summary(insp: dict) -> dict:
     r = build_report(insp)
     return {
@@ -241,6 +272,7 @@ def inspection_summary(insp: dict) -> dict:
         "report_status": r["status"], "report_status_label": r["status_label"],
         "headline": r["headline"], "measured": r["measured"],
         "has_video": bool(insp.get("video")),
+        "processing": processing_state(insp),
         "damages": len([d for d in insp.get("damages") or [] if d.get("status") != "dismissed"]),
         "video_status": (insp.get("video_analysis") or {}).get("status"),
     }
@@ -384,7 +416,9 @@ def list_inspections():
 
 @app.get("/api/inspections/{inspection_id}")
 def get_inspection(inspection_id: str):
-    return load(inspection_id)
+    insp = load(inspection_id)
+    insp["processing"] = processing_state(insp)
+    return insp
 
 
 # Las inspecciones se guardan como un JSON por fila: cualquier cambio se hace con este
@@ -973,6 +1007,7 @@ def get_report(inspection_id: str, request: Request):
     report["damages"] = [d for d in insp.get("damages") or [] if d.get("status") != "dismissed"]
     report["video_analysis"] = insp.get("video_analysis")
     report["completed"] = insp.get("status") == "completed"
+    report["processing"] = processing_state(insp)  # el informe no se muestra hasta que la IA termina
     return report
 
 

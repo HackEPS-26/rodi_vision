@@ -308,3 +308,18 @@ h2 { margin: 6px 0 0; font-size: 1.05rem; color: var(--muted); text-transform: u
 .twi-photo small { font-size: .78rem; color: var(--muted); }
 .twi-photo i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #000; vertical-align: middle; }
 .dot-y { background: #ffc800; } .dot-g { background: #2ee6a0; } .dot-r { background: #ff4d5e; }
+
+/* ---------- Barra de progreso antes del informe ---------- */
+.card.processing { background: var(--panel); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.proc-head { display: flex; gap: 14px; align-items: center; }
+.proc-head b { display: block; font-size: 1.15rem; }
+.proc-head small { color: var(--muted); font-size: .9rem; }
+.proc-bar { height: 12px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.proc-bar span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width .6s ease; }
+.proc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.proc-list li { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.proc-list li small { margin-left: auto; color: var(--muted); font-weight: 500; font-size: .85rem; }
+.proc-list i { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: .8rem; font-weight: 900; flex: none;
+  border: 3px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+.proc-list .pt-done i { animation: none; border: 0; background: var(--ok); color: #fff; }
+.proc-list .pt-error i { animation: none; border: 0; background: var(--change); color: #fff; }
