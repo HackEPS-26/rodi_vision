@@ -14,7 +14,7 @@ App para la revisión de entrada de vehículos en el taller (reto Rodi Motor Ser
 |---|---|
 | N1 · Descifrar el código | ✅ `backend/n1_parser.py` + `score.py n1` (medidas con/sin barra, ZR y (94Y), C/LT y doble índice, llantas 22,5, índices 50-160, DOT de 3 y 4 cifras, fechas futuras rechazadas) |
 | N2 · Leer el flanco | 🟡 `backend/ai_vision.py` + `score.py n2`: la IA lee medida, DOT y marca de la foto (2-3 lecturas, votación de medida y DOT por separado). Falta medir el acierto con las fotos de Rodi |
-| N3 · Profundidad | 🟡 IA con moneda de 1 € / testigo de desgaste y ejemplos medidos, más el LiDAR del iPhone (ver abajo). Falta un banco de pruebas con medidas reales |
+| N3 · Profundidad | 🟡 IA con moneda de 1 € / testigo de desgaste y ejemplos medidos con pie de rey (2, 5 y 6 mm) + `score.py n3`. Error medido con 8 ruedas propias: ~1,8 mm (ver abajo) |
 | N4 · Informe | ✅ `backend/n4_report.py` + página `report/`: semáforo, diagnóstico por zonas (alineación/presión), antigüedad DOT, recomendación por ejes, QR y PDF (imprimir desde el navegador) |
 | N5 · Vuelta 360° | ✅ Motor de `rodi-backend` (prompt de perito v14) integrado: daños numerados con foto, estado «confirmado» / «pendiente de verificar», posición en el coche 3D y cobertura de las vistas |
 
@@ -88,12 +88,13 @@ Contrato formal: [`backend/schemas/tyre-reading.schema.json`](backend/schemas/ty
 
 **Requisitos**: N1 solo Python 3.9+. N2 usa Gemini (`GEMINI_API_KEY` en `backend/.env`) y Pillow; cada foto se lee 2-3 veces y la fecha DOT solo se confirma si dos lecturas coinciden. Las lecturas del modelo bueno se guardan en caché (`backend/data/score_cache/`).
 
-## N3 · Profundidad del dibujo (IA + LiDAR)
+## N3 · Profundidad del dibujo
 
-- **IA (Gerard):** foto de la banda con una moneda de 1 € en el surco (la corona dorada mide ~3,5 mm), testigos de desgaste (1,6 mm) y ejemplos medidos con profundímetro (`backend/references/manifest.json`, few-shot). Dos lecturas en paralelo y se promedian; si una falla, vale la otra.
-- **LiDAR del iPhone (app nativa, plugin `TreadScan` en `mobile/ios/App/App/TreadScan.swift`):** en iPhone/iPad Pro aparece «📐 Medir con LiDAR». ARKit da la profundidad (`sceneDepth`, 256×192). Se promedian ~20 fotogramas, se ajusta una superficie cuadrática a la banda (compensa la curvatura del neumático) y del relieve que sobra sale el perfil de lado a lado: los surcos son los valles. Devuelve la profundidad por zona, la distancia, la escala de la foto (mm/píxel), el ruido y una confianza.
-- **Fusión:** la medida del LiDAR se manda con la foto (`lidar`, JSON) y se añade al prompt como contraste. Si la IA no responde y el LiDAR tiene confianza media o alta, la rueda se queda con la medida del LiDAR (`tread_source: "lidar"`).
-- **Límites:** el LiDAR del iPhone tiene poca resolución para surcos de 2–8 mm (ruido típico de ±0,5–1 mm a 25–35 cm). Las 4 referencias actuales son todas de 5,0 mm: hacen falta ejemplos a 2, 3,5, 6 y 8 mm para que la IA no tienda a 5 mm. Falta medir el error con un banco de pruebas, como `eval_n5.py`.
+- **Protocolo de la foto:** de cerca y de frente al dibujo, con una moneda de 1 € en el surco (la corona dorada mide ~3,5 mm) o donde se vea el testigo de desgaste (1,6 mm).
+- **IA (Gerard):** ejemplos medidos con pie de rey de 2, 5 y 6 mm (`backend/references/manifest.json`, few-shot). Dos lecturas en paralelo y se promedian; si una falla, vale la otra.
+- **Método del testigo:** la IA solo marca tres puntos (parte alta del taco, parte alta del testigo y fondo del surco) y el servidor calcula `1,6 mm × (surco ÷ testigo)` en píxeles: la medida sale de un cálculo, no de una impresión de la IA.
+- **LiDAR (desactivado en la app):** el plugin nativo `TreadScan` (`mobile/ios/App/App/TreadScan.swift`, ARKit `sceneDepth`) sigue en el código, pero el botón no se muestra (`LIDAR_ENABLED = false` en `mobile/src/App.jsx`): con surcos de 2–8 mm su ruido (±0,5–1 mm a 25–35 cm) no aportaba frente a la foto.
+- **Límites:** con fotos hechas desde el suelo, con la banda en perspectiva, la IA no llega a ±0,5 mm. En la prueba con 8 ruedas propias medidas con pie de rey (`eval_n3.py`, respuestas a ciegas) el error medio fue de 1,79 mm con Claude y 1,89 mm con Gemini; la única foto hecha con el protocolo (de frente y con moneda) acertó.
 
 ## IA: qué responde cada consulta
 

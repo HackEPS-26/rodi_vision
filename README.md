@@ -6,7 +6,7 @@ Reto **Rodi Motor Services** · HackEPS 2026.
 El mecánico abre la app, escanea la matrícula y recorre el coche:
 
 1. **Medidas del neumático:** foto del flanco; la IA lee la medida, el DOT y la marca.
-2. **Desgaste:** foto de la banda de cada rueda (con moneda o testigo de referencia) y, en iPhone/iPad Pro, medida con el LiDAR.
+2. **Desgaste:** foto de la banda de cada rueda, de cerca y de frente al dibujo, con una moneda de 1 € en el surco o junto al testigo de desgaste.
 3. **Vuelta de 360°:** un vídeo dando la vuelta al coche; se detectan los daños de la carrocería.
 
 Con todo eso se genera el **informe para el cliente** (semáforo por rueda, recomendaciones, daños con foto, QR) y el taller lo gestiona desde su **web**.

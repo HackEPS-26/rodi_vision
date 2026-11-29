@@ -134,7 +134,10 @@ function VehicleLine({ vehicle }) {
 
 // ---------------------------------------------------------------- App
 
-lidarAvailable(); // comprobar al arrancar (sale en el registro de la app)
+// Medida con el LiDAR del iPhone: desactivada en la app (el código y el plugin siguen ahí).
+// Para volver a mostrar «📐 Medir con LiDAR», poner true.
+const LIDAR_ENABLED = false;
+if (LIDAR_ENABLED) lidarAvailable(); // comprobar al arrancar (sale en el registro de la app)
 
 export default function App() {
   // home | settings | new | vehicles | vehicle | inspection | sizes | wear | video
@@ -1353,7 +1356,7 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
   const [hasLidar, setHasLidar] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    lidarAvailable().then(setHasLidar);
+    if (LIDAR_ENABLED) lidarAvailable().then(setHasLidar);
   }, []);
   const up = useUploads(async (position, payload) => {
     const { file, lidar } = payload instanceof File ? { file: payload, lidar: null } : payload;
