@@ -68,6 +68,8 @@ def _frame_schema():
         "properties": {
             "vista": {"type": "STRING", "enum": ZONAS},
             "morro": {"type": "STRING", "enum": ["izquierda", "derecha", "camara", "fondo"]},
+            # caja del coche principal en la imagen 1: los daños fuera de ella se descartan (prompt v13+)
+            "coche": {"type": "ARRAY", "items": {"type": "INTEGER"}, "nullable": True},
             "color": {"type": "STRING", "nullable": True},
             "matricula": {"type": "STRING", "nullable": True},
             "danos": {
@@ -78,13 +80,12 @@ def _frame_schema():
                         "tipo": {"type": "STRING", "enum": TIPOS},
                         "pieza": {"type": "STRING"},
                         "descripcion": {"type": "STRING"},
-                        "imagen": {"type": "INTEGER"},
                         "box_2d": {"type": "ARRAY", "items": {"type": "INTEGER"}},
                         "confianza": {"type": "NUMBER"},
                         "estado": {"type": "STRING", "enum": ["confirmado", "revision_humana"]},
                         "motivo": {"type": "STRING"},
                     },
-                    "required": ["tipo", "pieza", "imagen", "box_2d", "confianza", "estado", "motivo"],
+                    "required": ["tipo", "pieza", "box_2d", "confianza", "estado", "motivo"],
                 },
             },
         },
@@ -102,6 +103,14 @@ def _verif_schema():
         },
         "required": ["categoria", "probabilidad_dano", "que_es"],
     }
+
+
+def _en_fotograma(result):
+    """El prompt (v14) pide las cajas SIEMPRE en coordenadas del fotograma completo, aunque el
+    daño se vea mejor en un recorte: que el motor no las reconvierta como si fueran del recorte."""
+    for d in result.danos:
+        d.imagen = 1
+    return result
 
 
 class _Counted:
@@ -135,7 +144,7 @@ class RodiVisionDetector(_Counted):
         except ai_vision.VisionError:
             self._count("failed")  # un fotograma sin respuesta no tumba el análisis
             return FrameAnalisis()
-        result = rdet._parsear(json.dumps(data))
+        result = _en_fotograma(rdet._parsear(json.dumps(data)))
         f.write_text(result.model_dump_json())
         return result
 
@@ -153,7 +162,7 @@ class RodiVisionDetector(_Counted):
         except ai_vision.VisionError:
             self._count("failed")
             return None
-        result = rdet._parsear(json.dumps(data))
+        result = _en_fotograma(rdet._parsear(json.dumps(data)))
         if ai_vision.last_provider == "gemini":  # solo se guarda la respuesta del modelo preciso
             f.write_text(result.model_dump_json())
         return result
