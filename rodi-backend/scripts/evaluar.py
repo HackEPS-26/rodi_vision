@@ -5,18 +5,25 @@
     python scripts/evaluar.py data/videos/rodi/bea.mp4
 """
 import glob
+import os
 import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# Rutas relativas a la raíz del proyecto, se lance desde donde se lance
+RAIZ = Path(__file__).resolve().parent.parent
+rutas_usuario = [str(Path(v).resolve()) for v in sys.argv[1:]]
+os.chdir(RAIZ)
+sys.path.insert(0, str(RAIZ))
 from dotenv import load_dotenv  # noqa: E402
 
-load_dotenv()
+load_dotenv(RAIZ / ".env")
 from rodi.damage import analizar_video  # noqa: E402
 from rodi.detectors import crear_detector  # noqa: E402
 
-videos = sys.argv[1:] or sorted(glob.glob("data/videos/rodi/*.mp4"))
+videos = rutas_usuario or sorted(glob.glob("data/videos/rodi/*.mp4"))
+if not videos:
+    sys.exit(f"No hay vídeos en {RAIZ / 'data/videos/rodi'}")
 det = crear_detector()
 total = {"confirmado": 0, "revision_humana": 0}
 for v in videos:
@@ -38,3 +45,5 @@ for v in videos:
             if linea[:2].strip().isdigit():
                 print("  " + linea)
 print(f"\nTotal: {total['confirmado']} confirmados, {total['revision_humana']} en revisión humana")
+if getattr(det, "uso", None):
+    print("Respuestas nuevas por modelo (el resto, de la caché):", det.uso)
