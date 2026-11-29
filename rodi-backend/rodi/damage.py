@@ -24,7 +24,9 @@ from .schemas import Dano, FichaEntrada, ZONAS
 
 # Ajustes de velocidad (se pueden cambiar en el .env)
 WORKERS = int(os.getenv("RODI_WORKERS", "8"))          # llamadas simultáneas al LLM
-VENTANA_S = float(os.getenv("RODI_VENTANA_S", "1.5"))  # 1 fotograma por cada X segundos
+VENTANA_S = float(os.getenv("RODI_VENTANA_S", "1.5"))  # como mínimo X segundos entre fotogramas
+# Tope por vídeo (cuota de la API): en vídeos largos se amplía la ventana.
+MAX_FRAMES = int(os.getenv("RODI_MAX_FRAMES", "30"))
 MAX_LADO = int(os.getenv("RODI_MAX_LADO", "1280"))     # px del lado mayor enviado al LLM
 
 
@@ -186,7 +188,8 @@ def analizar_imagenes(rutas: list[str], detector, salida_dir: str = "salida",
 
 def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
               min_apariciones, seleccionar=True, matricula=None) -> FichaEntrada:
-    elegidos = elegir_nitidos(frames, ventana_s=VENTANA_S) if seleccionar else frames
+    ventana = max(VENTANA_S, duracion / max(1, MAX_FRAMES))
+    elegidos = elegir_nitidos(frames, ventana_s=ventana) if seleccionar else frames
 
     # Llamadas al detector en paralelo: el tiempo total pasa de
     # (n_frames × t_llamada) a unas (n_frames / WORKERS) × t_llamada.
@@ -214,8 +217,10 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
     for g in agrupar(detecciones):
         if len(g["items"]) < min_apariciones:
             continue
-        # mejor aparición: confianza alta y fotograma nítido
-        frame, d = max(g["items"], key=lambda x: (x[1].confianza, x[0].nitidez))
+        # mejor aparición: confirmada antes que dudosa, luego confianza y nitidez.
+        # Si algún fotograma lo ve claro, el daño queda confirmado.
+        frame, d = max(g["items"], key=lambda x: (x[1].estado == "confirmado", x[1].confianza,
+                                                   x[0].nitidez))
         n = len(danos) + 1
         foto = out / f"dano_{n}.jpg"                # fotograma completo con el daño marcado
         cv2.imwrite(str(foto), _marcar(frame.img, d.caja, n), [cv2.IMWRITE_JPEG_QUALITY, 88])
@@ -230,6 +235,7 @@ def _analizar(nombre, frames, duracion, detector, salida_dir, confianza_min,
             apariciones=len(g["items"]), foto=str(foto),
             foto_detalle=str(detalle) if detalle else None,
             posicion=calcular_posicion(g["zona"], d.pieza),
+            estado=d.estado, motivo=d.motivo,
         ))
 
     principales = [z for z in ZONAS if z != "desconocida"]

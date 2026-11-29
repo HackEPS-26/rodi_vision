@@ -15,6 +15,7 @@ TIPOS = ["rayada", "golpe", "llanta_rascada", "otro"]
 
 Zona = Literal[tuple(ZONAS)]  # type: ignore[valid-type]
 Tipo = Literal[tuple(TIPOS)]  # type: ignore[valid-type]
+Estado = Literal["confirmado", "revision_humana"]
 
 
 class DanoFrame(BaseModel):
@@ -23,6 +24,17 @@ class DanoFrame(BaseModel):
     pieza: str = ""                          # p. ej. "puerta trasera derecha"
     caja: Optional[list[float]] = None       # [x1, y1, x2, y2] normalizada 0-1
     confianza: float = Field(ge=0, le=1)
+    # "confirmado": evidencia visual clara · "revision_humana": posible daño, que lo mire una persona
+    estado: Estado = "confirmado"
+    motivo: Optional[str] = None             # qué se ve / por qué necesita revisión
+
+    @field_validator("estado", mode="before")
+    @classmethod
+    def _normalizar_estado(cls, v):
+        v = str(v or "").strip().lower().replace(" ", "_")
+        if v.startswith("confirm"):
+            return "confirmado"
+        return "revision_humana"  # cualquier otra cosa (duda, revisar…) -> que lo mire una persona
 
     @field_validator("caja", mode="before")
     @classmethod
@@ -79,6 +91,8 @@ class Dano(BaseModel):
     foto: Optional[str] = None                # fotograma completo con el daño rodeado
     foto_detalle: Optional[str] = None        # zoom del daño (apoyo)
     posicion: Optional[Posicion] = None       # para el diagrama 2D / 3D
+    estado: Estado = "confirmado"             # "revision_humana": que lo confirme el recepcionista
+    motivo: Optional[str] = None              # qué ve el detector / por qué hay duda
 
 
 class FichaEntrada(BaseModel):

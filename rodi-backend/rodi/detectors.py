@@ -18,33 +18,123 @@ from pathlib import Path
 
 from .schemas import DanoFrame, FrameAnalisis, ZONAS, TIPOS
 
-PROMPT_VERSION = "v3"  # v2: lee la matrícula · v3: también formatos anteriores al 2000
-PROMPT = f"""Eres un perito de taller que revisa la entrada de un vehículo.
-En esta imagen, indica desde qué vista se ve el coche, lee su matrícula si
-se ve y enumera los daños visibles en carrocería o llantas.
+# OJO: cambiar la versión cada vez que cambie el prompt (la caché va por versión).
+# No reutilizar nombres ya usados (v4…v8 existieron): devolverían respuestas viejas.
+PROMPT_VERSION = "v9-perito"
+PROMPT = f"""Eres un perito profesional de carrocería que inspecciona la entrada de un
+vehículo en el taller. Analiza la imagen y detecta EXCLUSIVAMENTE daños físicos
+reales y visibles en la carrocería, ópticas y llantas.
 
-Matrícula:
-- Solo la del coche principal, tal cual aparece, sin espacios ni guiones.
-- Formatos españoles posibles:
+Sé preciso: es preferible mandar una marca dudosa a revisión humana que dar por
+confirmado un falso positivo. Pero no omitas un daño visible: si hay una
+anomalía que podría ser un daño, inclúyela como "revision_humana".
+
+==================================================
+1. QUÉ REVISAR
+==================================================
+Puertas, aletas, capó, techo, paragolpes delantero y trasero, portón/maletero,
+taloneras, retrovisores, molduras, ópticas y llantas. Fíjate sobre todo en las
+esquinas de los paragolpes, los bajos de las puertas y junto a los pasos de
+rueda: es donde suelen estar los daños.
+No inventes daños en zonas ocultas, fuera de la imagen o demasiado borrosas.
+
+==================================================
+2. DAÑOS QUE SÍ DEBES DETECTAR
+==================================================
+A) "rayada": arañazos y rayadas en la pintura, marcas de roce, desconchones,
+   picotazos de piedra (puntos donde falta pintura), pintura levantada.
+B) "golpe": hundimientos o abolladuras en la chapa, deformaciones que alteran
+   la geometría original de la pieza, pliegues anormales por impacto, paragolpes
+   hundido o desencajado. En una abolladura el reflejo se dobla, se ondula o se
+   corta de forma irregular.
+   Un nervio o pliegue de DISEÑO original NO es una abolladura.
+C) "llanta_rascada": arañazos o rozaduras de bordillo en el borde de la llanta,
+   pérdida de material o pintura, deformaciones, fisuras.
+D) "otro": grietas, roturas, piezas desencajadas o que faltan (tapacubos,
+   tapa del depósito), ópticas amarillentas u opacas, pintura o barniz quemado
+   por el sol, carcasas de retrovisor descoloridas o rotas.
+
+==================================================
+3. LO QUE NO ES UN DAÑO (IGNÓRALO)
+==================================================
+A) Elementos normales de diseño y fabricación:
+   manillas de las puertas, marcos de ventanillas, juntas y separaciones entre
+   puertas y paneles, nervios, pliegues y líneas de diseño de la chapa,
+   curvaturas y relieves originales, bordes y aristas de las piezas, uniones
+   de paragolpes, molduras y embellecedores, tapas de combustible, tapas del
+   gancho de remolque, tapas de tornillos, tornillos de las llantas, sensores
+   de aparcamiento, logotipos, emblemas y anagramas, luces y pilotos intactos,
+   rejillas y plásticos negros de serie, la matrícula.
+   No confundas la forma de estos elementos con un daño. Pueden estar dañados,
+   pero solo regístralos si hay evidencia de rotura, arañazo o deformación.
+B) Reflejos e iluminación: reflejos del cielo, árboles, edificios, personas,
+   luces o de otros coches; brillos de la pintura; sombras; destellos; cambios
+   de luminosidad o de color causados por la luz.
+   Una diferencia de color o una línea reflejada NO demuestra un arañazo.
+C) Suciedad: excrementos de pájaro, polvo, barro, tierra, manchas o gotas de
+   agua, hojas, polen, huellas, restos de insectos. Están ENCIMA de la pintura,
+   no la rompen. Si no puedes distinguir suciedad de pintura dañada, usa
+   "revision_humana".
+D) Otros: sombras de los neumáticos o bajo el coche, objetos del entorno,
+   ruido, pixelación o artefactos de compresión de la cámara.
+
+==================================================
+4. ANTES DE REGISTRAR UN DAÑO, COMPRUEBA
+==================================================
+1. ¿Está sobre una pieza del vehículo principal?
+2. ¿Altera físicamente la superficie (rompe la pintura o deforma la chapa)?
+3. ¿Podría ser un reflejo, sombra, junta, nervio, suciedad o elemento de serie?
+   Si la explicación razonable es el diseño original, NO es un daño.
+4. ¿Hay evidencia suficiente para confirmarlo? Si no, "revision_humana".
+No interpretes una línea recta y uniforme de la carrocería como un arañazo, ni
+un relieve simétrico o integrado en la chapa como una abolladura.
+
+==================================================
+5. ESTADO DE CADA DAÑO
+==================================================
+- "confirmado": el daño es claramente visible, no parece reflejo, sombra,
+  suciedad ni diseño, y puedes identificar el tipo y la pieza.
+- "revision_humana": podría ser un daño pero no se puede asegurar (arañazo o
+  reflejo, abolladura o nervio, suciedad o pintura dañada, zona parcialmente
+  oculta, mala resolución o luz).
+- Si tienes claro que NO es un daño: no lo incluyas.
+En "motivo" explica en una frase qué ves (y, si es revision_humana, por qué dudas).
+
+==================================================
+6. LOCALIZACIÓN
+==================================================
+- Un daño por cada marca física concreta; no dupliques la misma marca.
+- "pieza": la pieza afectada, p. ej. "paragolpes trasero, esquina derecha".
+- "box_2d": [ymin, xmin, ymax, xmax] en escala 0-1000, rodeando SOLO el daño,
+  no toda la pieza.
+- "confianza": tu certeza visual real (0-1); no la infles.
+
+==================================================
+7. VISTA Y MATRÍCULA
+==================================================
+- vista: una de {", ".join(ZONAS)}
+- Matrícula: solo la del coche principal, sin espacios ni guiones. Formatos:
   · actual (desde 2000): 4 números + 3 letras, p. ej. 1234BCD
   · provincial (1971-2000): 1-2 letras de provincia + 4 números + 1-2 letras,
-    p. ej. L1234AB, B5678Z, GI1234BC
-  · antigua (antes de 1971): 1-2 letras de provincia + hasta 6 números, p. ej. M123456
-- Si no se ve o no se lee con claridad, "matricula": null. No la inventes.
+    p. ej. L1234AB, B7348TD, GI1234BC
+  · antigua (antes de 1971): 1-2 letras + hasta 6 números, p. ej. M123456
+  Si no se lee con claridad, null. Nunca inventes caracteres.
 
-Reglas:
-- Ignora reflejos, suciedad, gotas, juntas entre piezas y sombras.
-- Solo daños reales: rayadas, golpes/abolladuras, llantas rascadas.
-- Si no estás seguro, baja la confianza en lugar de inventar.
-- "caja" son coordenadas normalizadas 0-1 [x1, y1, x2, y2].
+==================================================
+8. RESPUESTA
+==================================================
+tipo: {", ".join(TIPOS)} · estado: confirmado, revision_humana
+Devuelve EXCLUSIVAMENTE JSON válido, sin Markdown:
+{{"vista": "...", "matricula": "1234BCD" | null, "danos": [
+  {{"tipo": "rayada", "pieza": "puerta delantera derecha", "box_2d": [ymin, xmin, ymax, xmax],
+    "confianza": 0.9, "estado": "confirmado", "motivo": "Arañazo que levanta la pintura bajo la maneta"}},
+  {{"tipo": "golpe", "pieza": "aleta trasera izquierda", "box_2d": [ymin, xmin, ymax, xmax],
+    "confianza": 0.5, "estado": "revision_humana", "motivo": "El reflejo se ondula, pero podría ser el nervio de la aleta"}}
+]}}
+Si no hay daños ni dudas: "danos": [].
 
-Valores permitidos:
-- vista: {", ".join(ZONAS)}
-- tipo: {", ".join(TIPOS)}
-
-Devuelve SOLO JSON, sin texto extra:
-{{"vista": "...", "matricula": "1234BCD" | null, "danos": [{{"tipo": "...", "pieza": "...", "caja": [x1,y1,x2,y2], "confianza": 0.0}}]}}
-Si no hay daños: "danos": []."""
+Tu objetivo NO es encontrar algo que parezca un daño, sino identificar los daños
+físicos reales y mandar a revisión humana lo que no puedas asegurar."""
 
 
 class MockDetector:
@@ -162,6 +252,9 @@ class GeminiDetector:
                         if code == 404:
                             print(f"  {modelo} no existe para tu clave (404).")
                             break
+                        if code == 504:  # DEADLINE_EXCEEDED: el modelo va lento, al siguiente
+                            print(f"  {modelo}: sin respuesta (504).")
+                            break
                         if code not in (429, 500, 503):
                             raise
                         print(f"  {modelo}: error {code}.")
@@ -194,6 +287,14 @@ def _parsear(texto: str) -> FrameAnalisis:
             continue
         if d.get("tipo") not in TIPOS:
             d["tipo"] = "otro"
+        # formato nativo de Gemini: box_2d = [ymin, xmin, ymax, xmax] en 0-1000
+        b = d.get("box_2d")
+        if isinstance(b, (list, tuple)) and len(b) == 4:
+            try:
+                ymin, xmin, ymax, xmax = (float(x) / 1000 for x in b)
+                d["caja"] = [xmin, ymin, xmax, ymax]
+            except (TypeError, ValueError):
+                pass
         try:
             danos.append(DanoFrame.model_validate(d))
         except Exception:
