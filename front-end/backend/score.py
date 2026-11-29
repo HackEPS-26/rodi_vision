@@ -22,7 +22,13 @@ más un resumen `results.json` y una tabla `results.csv`.
     --sin-cache            (N2) volver a leer las fotos aunque ya se hayan leído
     --hilos N              (N2) fotos en paralelo (por defecto 2, por los límites de la IA)
 
-El N1 no usa ningún servicio externo. El N2 usa Gemini (GEMINI_API_KEY en backend/.env).
+  Nivel 3 (fotos de la banda: profundidad del dibujo en interior, centro y exterior):
+    python3 score.py n3 carpeta/                    # cada foto suelta = un neumático
+                                                    # cada subcarpeta = un neumático con 1-3 fotos
+    python3 score.py n3 carpeta/ --esperado medidas.csv   # id,inner,center,outer (o id,mm): error en mm
+
+El N1 no usa ningún servicio externo. El N2 y el N3 usan la IA de visión configurada en backend/.env
+(Gemini; si no hay cuota, Claude). Las fotos HEIC del iPhone se convierten solas a JPEG.
 """
 import argparse
 import csv
@@ -46,6 +52,25 @@ SCHEMA_FILE = HERE / "schemas" / "tyre-reading.schema.json"
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff"}
 CACHE = HERE / "data" / "score_cache"
 DOT_STATUS = {"ok": "confirmed", "single": "single", "doubtful": "doubtful", "not_found": "not_found", "manual": "manual"}
+
+
+def as_jpeg(image: Path) -> Path:
+    """Las fotos HEIC del iPhone no las abre Pillow: se convierten a JPEG (en la caché) antes de la IA."""
+    if image.suffix.lower() not in (".heic", ".heif"):
+        return image
+    out = CACHE / "heic" / (hashlib.sha1(image.read_bytes()).hexdigest()[:16] + ".jpg")
+    if out.exists():
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        import pillow_heif  # pip install pillow-heif
+        from PIL import Image, ImageOps
+        pillow_heif.register_heif_opener()
+        ImageOps.exif_transpose(Image.open(image)).convert("RGB").save(out, quality=92)
+    except ImportError:
+        import subprocess  # macOS
+        subprocess.run(["sips", "-s", "format", "jpeg", str(image), "--out", str(out)], check=True, capture_output=True)
+    return out
 
 
 # ------------------------------------------------------------------ formato de salida
@@ -187,7 +212,7 @@ def run_n2_one(item, use_cache):
     else:
         import ai_vision
         try:
-            r = ai_vision.read_sidewall(image)
+            r = ai_vision.read_sidewall(as_jpeg(image))
             # Solo se guarda una lectura del modelo bueno: si ha respondido un "lite" (que no ve bien
             # el DOT), la próxima ejecución lo vuelve a intentar.
             if ai_vision.last_provider != "gemini-lite":
@@ -204,6 +229,159 @@ def run_n2_one(item, use_cache):
 def run_n2(items, use_cache, threads):
     with ThreadPoolExecutor(max_workers=max(1, threads)) as ex:
         return list(ex.map(lambda it: run_n2_one(it, use_cache), items))
+
+
+# ------------------------------------------------------------------ nivel 3: profundidad del dibujo
+
+TREAD_SCHEMA_ID = "rodi-vision/tread-reading"
+TREAD_VERSION = "1.0"
+ZONES = ("inner", "center", "outer")
+STATUS_LABEL = {"illegal": "Ilegal", "change": "Cambiar", "plan": "Planificar", "ok": "Correcto"}
+
+
+def read_n3_items(path: Path) -> list:
+    """[(id, [fotos])]: cada foto suelta es un neumático; cada subcarpeta, un neumático con 1-3 fotos."""
+    if not path.is_dir():
+        return [(path.stem, [path])]
+    items = []
+    for p in sorted(path.iterdir()):
+        if p.is_dir():
+            fotos = sorted(f for f in p.iterdir() if f.suffix.lower() in IMAGE_EXT)
+            if fotos:
+                items.append((p.name, fotos[:3]))
+        elif p.suffix.lower() in IMAGE_EXT:
+            items.append((p.stem, [p]))
+    return items
+
+
+def run_n3_one(item, use_cache):
+    from n1_parser import tread_status
+    item_id, fotos = item
+    t = time.time()
+    lecturas, errores, avisos = [], [], []
+    for foto in fotos:
+        sha1 = hashlib.sha1(foto.read_bytes()).hexdigest()
+        cached = CACHE / f"n3_{sha1}.json"
+        if use_cache and cached.exists():
+            lecturas.append((foto, sha1, json.loads(cached.read_text())))
+            continue
+        import ai_vision
+        try:
+            r = ai_vision.estimate_tread(as_jpeg(foto), attempts=2)
+            CACHE.mkdir(parents=True, exist_ok=True)
+            cached.write_text(json.dumps(r, ensure_ascii=False))
+            lecturas.append((foto, sha1, r))
+        except Exception as e:  # nunca romper la corrección por una foto
+            errores.append(f"{foto.name}: {e}")
+    mm, metodo = {}, None
+    if lecturas:
+        for z in ZONES:
+            # Si alguna foto lo midió con el testigo de desgaste (cálculo), manda; si no, la mediana de las fotos
+            por_testigo = [r["mm"][z] for _, _, r in lecturas if z in (r.get("twi_zones") or [])]
+            vals = sorted(por_testigo or [r["mm"][z] for _, _, r in lecturas if r["mm"].get(z) is not None])
+            if vals:
+                m = len(vals) // 2
+                mm[z] = round(vals[m] if len(vals) % 2 else (vals[m - 1] + vals[m]) / 2, 1)
+        metodos = {r.get("source") for _, _, r in lecturas}
+        metodo = "testigo" if "testigo" in metodos else sorted(metodos)[0]
+        if len(fotos) > len(lecturas):
+            avisos.append(f"Solo se han podido medir {len(lecturas)} de {len(fotos)} fotos")
+    minimo = min(mm.values()) if mm else None
+    status = tread_status(minimo)
+    return {
+        "schema": TREAD_SCHEMA_ID,
+        "version": TREAD_VERSION,
+        "id": safe_id(item_id),
+        "level": 3,
+        "source": {"type": "image", "files": [f.name for f in fotos], "sha1": [s for _, s, _ in lecturas]},
+        "result": {
+            "tread": {
+                "inner_mm": mm.get("inner"),
+                "center_mm": mm.get("center"),
+                "outer_mm": mm.get("outer"),
+                "min_mm": minimo,
+                "mean_mm": round(sum(mm.values()) / len(mm), 1) if mm else None,
+                "status": status,              # illegal <1,6 · change 1,6-3 · plan 3-4 · ok >4 (semáforo de Rodi)
+                "status_label": STATUS_LABEL.get(status),
+                "legal_min_mm": 1.6,
+            }
+        },
+        "quality": {
+            "valid": bool(mm),
+            "method": metodo,                  # testigo (cálculo con el testigo de 1,6 mm) · ia_estimate · ...
+            "photos_used": len(lecturas),
+            "twi_zones": sorted({z for _, _, r in lecturas for z in (r.get("twi_zones") or [])}),
+        },
+        "evidence": {
+            "reference": [r.get("reference") for _, _, r in lecturas],
+            "notes": [r.get("notes") for _, _, r in lecturas],
+            "few_shot_references": any(r.get("used_few_shot") for _, _, r in lecturas),
+        },
+        "warnings": avisos,
+        "errors": errores if not mm else [],
+        "processing": {
+            "engine": "rodi-vision",
+            "engine_version": ENGINE_VERSION,
+            "processed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "seconds": round(time.time() - t, 1),
+        },
+    }
+
+
+def run_n3(items, use_cache, threads):
+    with ThreadPoolExecutor(max_workers=max(1, threads)) as ex:
+        return list(ex.map(lambda it: run_n3_one(it, use_cache), items))
+
+
+def write_n3_outputs(docs, out: Path):
+    out.mkdir(parents=True, exist_ok=True)
+    for d in docs:
+        (out / f"{d['id']}.json").write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    valid = sum(1 for d in docs if d["quality"]["valid"])
+    batch = {"schema": f"{TREAD_SCHEMA_ID}/batch", "version": TREAD_VERSION, "level": 3,
+             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+             "summary": {"items": len(docs), "valid": valid}, "items": docs}
+    (out / "results.json").write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
+    with (out / "results.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "interior_mm", "centro_mm", "exterior_mm", "minimo_mm", "semaforo", "metodo", "fotos", "errores"])
+        for d in docs:
+            t = d["result"]["tread"]
+            w.writerow([d["id"], t["inner_mm"], t["center_mm"], t["outer_mm"], t["min_mm"], t["status_label"],
+                        d["quality"]["method"], d["quality"]["photos_used"], "; ".join(d["errors"])])
+    return valid
+
+
+def evaluate_n3(docs, expected_path: Path):
+    """CSV id,inner,center,outer (o id,mm para las 3 zonas): error medio en mm, como lo puntúa Rodi."""
+    rows = list(csv.reader(expected_path.read_text(encoding="utf-8-sig").splitlines()))
+    if rows and not rows[0][1].replace(",", ".").replace(".", "", 1).strip().isdigit():
+        rows = rows[1:]  # cabecera
+    num = lambda x: float(x.replace(",", "."))  # noqa: E731
+    truth = {}
+    for r in rows:
+        if len(r) >= 4:
+            truth[safe_id(Path(r[0]).stem)] = dict(zip(ZONES, map(num, r[1:4])))
+        elif len(r) >= 2:
+            truth[safe_id(Path(r[0]).stem)] = dict.fromkeys(ZONES, num(r[1]))
+    errs = []
+    print(f"\n{'id':24} {'real':>14} {'medido':>16} {'error':>6}")
+    for d in docs:
+        real = truth.get(d["id"])
+        t = d["result"]["tread"]
+        if not real:
+            continue
+        if not d["quality"]["valid"]:
+            print(f"{d['id']:24} {'/'.join(f'{real[z]:g}' for z in ZONES):>14} {'sin medida':>16}")
+            continue
+        e = sum(abs(t[f"{z}_mm"] - real[z]) for z in ZONES) / 3
+        errs.append(e)
+        medido = "/".join(format(t[z + "_mm"], "g") for z in ZONES)
+        print(f"{d['id']:24} {'/'.join(f'{real[z]:g}' for z in ZONES):>14} {medido:>16} {e:6.2f}")
+    if errs:
+        mae = sum(errs) / len(errs)
+        print(f"Error medio: {mae:.2f} mm ({'completa' if mae <= 0.5 else 'parcial' if mae <= 1 else 'sin puntos'}) · "
+              f"≤0,5 mm: {sum(e <= 0.5 for e in errs)}/{len(errs)} · ≤1 mm: {sum(e <= 1 for e in errs)}/{len(errs)}")
 
 
 # ------------------------------------------------------------------ validación y evaluación
@@ -300,8 +478,8 @@ def write_outputs(docs, out: Path, level: int):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Rodi Vision · corrección N1 (texto) y N2 (fotos)")
-    ap.add_argument("nivel", choices=["n1", "n2"])
+    ap = argparse.ArgumentParser(description="Rodi Vision · corrección N1 (texto), N2 (fotos del flanco) y N3 (fotos de la banda)")
+    ap.add_argument("nivel", choices=["n1", "n2", "n3"])
     ap.add_argument("entrada", nargs="?", help="fichero o carpeta de entrada")
     ap.add_argument("--texto", help="(N1) un único código de neumático")
     ap.add_argument("-o", "--salida", help="carpeta de salida")
@@ -310,6 +488,26 @@ def main():
     ap.add_argument("--sin-cache", action="store_true")
     ap.add_argument("--hilos", type=int, default=2)
     a = ap.parse_args()
+
+    if a.nivel == "n3":
+        if not a.entrada:
+            ap.error("indica una foto o una carpeta de fotos de la banda")
+        items = read_n3_items(Path(a.entrada))
+        if not items:
+            ap.error("no hay fotos en la entrada")
+        print(f"Midiendo {len(items)} neumático(s) con IA…", file=sys.stderr)
+        docs = run_n3(items, not a.sin_cache, a.hilos)
+        out = Path(a.salida or "resultados_n3")
+        valid = write_n3_outputs(docs, out)
+        print(f"{len(docs)} neumático(s) · {valid} medido(s) · resultados en {out}/")
+        for d in docs:
+            t = d["result"]["tread"]
+            mms = "/".join("—" if t[z + "_mm"] is None else f"{t[z + '_mm']:g}" for z in ZONES)
+            print(f"  {d['id']:>24} → {mms:>14} mm  {t['status_label'] or '':10} {d['quality']['method'] or ''}"
+                  f"{'  ⚠ ' + '; '.join(d['errors']) if d['errors'] else ''}")
+        if a.esperado:
+            evaluate_n3(docs, Path(a.esperado))
+        return
 
     if a.nivel == "n1":
         if a.texto:

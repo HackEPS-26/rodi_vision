@@ -18,7 +18,7 @@ App para la revisión de entrada de vehículos en el taller (reto Rodi Motor Ser
 | N4 · Informe | ✅ `backend/n4_report.py` + página `report/`: semáforo, diagnóstico por zonas (alineación/presión), antigüedad DOT, recomendación por ejes, QR y PDF (imprimir desde el navegador) |
 | N5 · Vuelta 360° | ✅ Motor de `rodi-backend` (prompt de perito v14) integrado: daños numerados con foto, estado «confirmado» / «pendiente de verificar», posición en el coche 3D y cobertura de las vistas |
 
-## Script de corrección (N1 y N2)
+## Script de corrección (N1, N2 y N3)
 
 `backend/score.py` recibe los datos de prueba y devuelve **un JSON por elemento**, más `results.json` (todos, con resumen) y `results.csv` (tabla para revisar a ojo).
 
@@ -31,8 +31,29 @@ python3 score.py n1 --texto "205/55 R16 91V DOT 4B2X 3423"
 # N2: fotos del flanco (una foto o una carpeta)
 python3 score.py n2 carpeta_de_fotos/ --validar
 
-# -o CARPETA salida · --esperado FICHERO % de acierto · --validar contra el esquema · --sin-cache (N2)
+# N3: fotos de la banda. Cada foto suelta = un neumático; cada subcarpeta = un neumático con 1-3 fotos
+python3 score.py n3 carpeta_de_fotos/
+python3 score.py n3 carpeta_de_fotos/ --esperado medidas.csv   # id,inner,center,outer (o id,mm): error medio en mm
+
+# -o CARPETA salida · --esperado FICHERO % de acierto / error · --validar contra el esquema (N1, N2) · --sin-cache (N2, N3)
 ```
+
+Las fotos HEIC del iPhone se convierten solas a JPEG (con `sips` en macOS o `pip install pillow-heif`).
+
+### Formato N3 `rodi-vision/tread-reading` v1.0
+Mismo sobre que el N1/N2 (`schema`, `version`, `id`, `level`, `source`, `result`, `quality`, `evidence`, `warnings`, `errors`, `processing`), con `result.tread`:
+
+```json
+{ "schema": "rodi-vision/tread-reading", "version": "1.0", "id": "IMG_6622", "level": 3,
+  "result": { "tread": { "inner_mm": 6.0, "center_mm": 6.5, "outer_mm": 6.0, "min_mm": 6.0, "mean_mm": 6.2,
+                         "status": "ok", "status_label": "Correcto", "legal_min_mm": 1.6 } },
+  "quality": { "valid": true, "method": "ia_estimate", "photos_used": 1, "twi_zones": [] } }
+```
+- `status`: semáforo de Rodi sobre la zona más gastada (`illegal` < 1,6 mm · `change` 1,6–3 · `plan` 3–4 · `ok` > 4).
+- `method`: `testigo` si la profundidad sale del cálculo con el testigo de desgaste (1,6 mm); `ia_estimate` si es la estimación de la IA con las fotos de referencia.
+- Con varias fotos del mismo neumático: en cada zona manda la medida del testigo si la hay; si no, la mediana.
+
+**Error medido (8 ruedas propias, pie de rey, respuestas de la IA a ciegas): 1,79 mm de media.** La foto hecha con el protocolo de la app (de frente, cerca, con moneda) acierta; las hechas desde el suelo con la banda en perspectiva fallan mucho. Banco de pruebas: `python3 eval_n3.py` (`data/n3_eval/verdad.csv`).
 
 ### Formato `rodi-vision/tyre-reading` v1.0
 Contrato formal: [`backend/schemas/tyre-reading.schema.json`](backend/schemas/tyre-reading.schema.json) (JSON Schema 2020-12).
