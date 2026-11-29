@@ -1050,21 +1050,23 @@ function GalleryButton({ id, accept = "image/*", disabled, onFile, children = "�
   );
 }
 
-function PhotoSlot({ id, label, hint, url, busy, busyText = "Leyendo con IA…", next = false, failed = false, onRetry, onFile }) {
+// uploading: solo mientras se sube la foto se bloquea el botón; mientras la IA analiza se puede repetir
+// (si un análisis se queda colgado, el mecánico no se queda atrapado)
+function PhotoSlot({ id, label, hint, url, busy, uploading = false, busyText = "Leyendo con IA…", next = false, failed = false, onRetry, onFile }) {
   return (
     <div className="slot" id={`${id}-slot`}>
       <label className={`photo ${url ? "has" : ""} ${busy ? "busy" : ""} ${next ? "next" : ""} ${failed ? "failed" : ""}`} htmlFor={id}>
         {url ? <img src={getApiUrl() + url} alt={label} /> : <span className="photo-icon">📷</span>}
         <span className="photo-text">
           <b>{label}</b>
-          <small>{busy ? busyText : failed ? "No se ha enviado" : url ? "Toca para repetir la foto" : hint}</small>
+          <small>{busy ? busyText + (uploading ? "" : " · toca para repetir") : failed ? "No se ha enviado" : url ? "Toca para repetir la foto" : hint}</small>
         </span>
         {next && !busy && !url && <span className="badge">SIGUIENTE</span>}
         {url && !busy && <span className="ok-mark">✓</span>}
         {busy && <span className="spinner" />}
-        <FileInput id={id} disabled={busy} onFile={onFile} />
+        <FileInput id={id} disabled={uploading} onFile={onFile} />
       </label>
-      {!busy && <GalleryButton id={`${id}-gallery`} onFile={onFile} />}
+      {!uploading && <GalleryButton id={`${id}-gallery`} onFile={onFile} />}
       {failed && (
         <button className="btn retry" onClick={onRetry}>
           ↻ Reintentar envío
@@ -1226,6 +1228,7 @@ function SizesStep({ inspection, onUpdate, onNext }) {
         hint="Flanco con la medida y el DOT · con flash"
         url={entry?.photo}
         busy={up.uploading[axle] || entry?.status === "analyzing"}
+        uploading={!!up.uploading[axle]}
         busyText={up.uploading[axle] ? "Subiendo…" : "Leyendo con IA…"}
         next={!entry}
         failed={up.isFailed(axle)}
@@ -1419,6 +1422,7 @@ function WearStep({ inspection, onUpdate, onNext, onBack }) {
               hint="De lado al surco, donde está el testigo (marca ▲/TWI en el hombro)"
               url={tyre?.tread_photo}
               busy={!!up.uploading[p.id] || tyre?.tread_status === "analyzing"}
+              uploading={!!up.uploading[p.id]}
               busyText={up.uploading[p.id] ? "Subiendo…" : "Midiendo con IA…"}
               next={next && next.id === p.id}
               failed={up.isFailed(p.id)}

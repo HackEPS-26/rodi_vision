@@ -33,6 +33,7 @@ from vehicle_style import body_type, color_hex
 import damage_video
 import model_match
 import sketchfab
+import terminal_queue
 
 BASE = Path(__file__).parent
 DATA = BASE / "data"
@@ -91,10 +92,19 @@ with db() as c:
     # Análisis de vídeo cortados por un reinicio del servidor: que se puedan relanzar
     for row in c.execute("SELECT id, data FROM inspections WHERE data LIKE '%\"analyzing\"%'").fetchall():
         d = json.loads(row["data"])
+        cortado = "Se interrumpió (reinicio del servidor). Repite la foto o vuelve a lanzarlo."
         va = d.get("video_analysis") or {}
         if va.get("status") == "analyzing":
             va.update(status="error", error="El análisis se interrumpió (reinicio del servidor). Vuelve a lanzarlo.")
-            c.execute("UPDATE inspections SET data = ? WHERE id = ?", (json.dumps(d, ensure_ascii=False), row["id"]))
+        # Ruedas y medidas: si no, se quedan «analizando» para siempre y el informe nunca se genera
+        for t in (d.get("tyres") or {}).values():
+            for k in ("sidewall", "tread"):
+                if t.get(f"{k}_status") == "analyzing":
+                    t[f"{k}_status"], t[f"{k}_error"] = "error", cortado
+        for e in (d.get("sizes") or {}).values():
+            if isinstance(e, dict) and e.get("status") == "analyzing":
+                e.update(status="error", error=cortado)
+        c.execute("UPDATE inspections SET data = ? WHERE id = ?", (json.dumps(d, ensure_ascii=False), row["id"]))
 
 
 def load(inspection_id: str) -> dict:
@@ -118,6 +128,8 @@ def save(insp: dict) -> None:
 
 
 def store_file(inspection_id: str, upload: UploadFile, name: str) -> str:
+    # Los nombres llevan un sufijo aleatorio: al repetir una foto o un vídeo, la URL cambia, así el
+    # análisis antiguo ve que ya no es la suya y no pisa al nuevo, y la app no muestra la foto vieja en caché.
     folder = UPLOADS / inspection_id
     folder.mkdir(exist_ok=True)
     ext = Path(upload.filename or "").suffix.lower() or ".bin"
@@ -591,6 +603,7 @@ def reanalyze_tread(inspection_id: str, position: str, background: BackgroundTas
         tyre["tread_status"] = "analyzing"
         tyre.pop("tread_error", None)
         save(insp)
+    terminal_queue.bypass_cache(90)  # que repita la consulta de verdad
     background.add_task(tread_job, inspection_id, position, tyre["tread_photo"])
     return insp
 
@@ -606,6 +619,7 @@ def reanalyze_tyre(inspection_id: str, position: str, background: BackgroundTask
         tyre["sidewall_status"] = "analyzing"
         tyre.pop("sidewall_error", None)
         save(insp)
+    terminal_queue.bypass_cache(90)  # que repita la consulta de verdad
     background.add_task(sidewall_job, inspection_id, position, tyre["sidewall_photo"])
     return insp
 
@@ -678,6 +692,7 @@ def reanalyze_size(inspection_id: str, axle: str, background: BackgroundTasks):
             raise HTTPException(404, "No hay foto de la medida para este eje")
         entry.update({"status": "analyzing", "error": None})
         save(insp)
+    terminal_queue.bypass_cache(90)  # que repita la consulta de verdad
     background.add_task(size_job, inspection_id, axle, entry["photo"])
     return insp
 
@@ -806,8 +821,8 @@ def model3d_auto_job(plate: str) -> None:
     _set_model3d(plate, {"status": "searching", "auto": True})
     try:
         cands = model3d_candidates(row)
-    except sketchfab.SketchfabError as e:
-        _set_model3d(plate, {"status": "error", "error": str(e), "auto": True})
+    except Exception as e:  # cualquier fallo (Sketchfab, IA, red): nunca dejarlo «buscando» para siempre
+        _set_model3d(plate, {"status": "error", "error": str(e) or type(e).__name__, "auto": True})
         return
     good = False
     if cands:
@@ -926,7 +941,7 @@ def start_video_analysis(insp: dict, background: BackgroundTasks) -> None:
 def upload_video(inspection_id: str, background: BackgroundTasks, video: UploadFile = File(...)):
     with LOCK:
         insp = load(inspection_id)
-        insp["video"] = store_file(inspection_id, video, "walkaround")
+        insp["video"] = store_file(inspection_id, video, f"walkaround_{uuid.uuid4().hex[:4]}")
         start_video_analysis(insp, background)
         save(insp)
     return insp
@@ -940,6 +955,7 @@ def reanalyze_video(inspection_id: str, background: BackgroundTasks):
             raise HTTPException(400, "Esta inspección no tiene vídeo")
         if (insp.get("video_analysis") or {}).get("status") == "analyzing":
             return insp
+        terminal_queue.bypass_cache(15 * 60)  # el vídeo tarda: que ningún lote salga de la caché
         start_video_analysis(insp, background)
         save(insp)
     return insp

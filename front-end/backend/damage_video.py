@@ -23,6 +23,7 @@ from typing import Optional
 
 import ai_vision
 import claude_cli
+import terminal_queue
 
 # Menos fotogramas y menos llamadas a la vez que en su servidor: la cuota gratuita de Gemini es corta.
 # 1 fotograma por segundo: en las fichas de Rodi cada daño se ve 1-3 s del vídeo.
@@ -324,7 +325,7 @@ class TerminalDetector(ClaudeVideoDetector):
         prompt = _batch_prompt(items)
         key = hashlib.sha1(b"".join(imgs) + prompt.encode() + b"terminal").hexdigest()
         cached = CACHE / f"terminal_{key}.json"
-        if cached.exists():
+        if cached.exists() and terminal_queue.use_cache():
             self._count("cached")
             data = json.loads(cached.read_text())
         else:

@@ -269,11 +269,15 @@ async function main() {
     if (!res.ok) throw new Error(res.status === 404 ? "No existe ningún informe con este código." : "Error " + res.status);
     r = await res.json();
   } catch (e) {
+    // Un fallo de red mientras se esperaba (wifi, reinicio del servidor): seguir intentándolo sin
+    // cambiar la pantalla. Solo si nunca se ha cargado nada se muestra el error.
+    if (main.waiting && !/No existe/.test(e.message)) { setTimeout(main, 4000); return; }
     el.innerHTML = `<div class="card error">No se ha podido cargar el informe. ${esc(e.message)}</div>`;
     return;
   }
   // La IA todavía analiza (medida, desgaste, vídeo): esperar con una barra de progreso
   const PR = r.processing;
+  main.waiting = !!(PR && !PR.ready);
   if (PR && !PR.ready) {
     const pct = PR.total ? Math.round(100 * PR.done / PR.total) : 0;
     el.innerHTML = `<section class="card waiting">
@@ -387,6 +391,12 @@ async function main() {
 // vista general + ampliación de cada desperfecto, estado, zonas sin daños y conformidad del cliente.
 function bodywork(r) {
   const va = r.video_analysis;
+  if (va && va.status === "error") {
+    return `<section class="card" id="carroceria">
+    <h2><span class="n">!</span> Estado de la carrocería a la entrada</h2>
+    <p class="muted" style="margin:0">La revisión de la carrocería con el vídeo de 360° está pendiente: el taller la completará con el cliente antes de firmar.</p>
+  </section>`;
+  }
   if (!va || va.status !== "done") return "";
   const D = r.damages || [];
   const KF = va.key_frames || [];

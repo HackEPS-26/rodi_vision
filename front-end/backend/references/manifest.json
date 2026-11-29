@@ -1,10 +1,31 @@
 [
   {
+    "file": "IMG_6620.jpg",
+    "inner": 2.0,
+    "center": 2.0,
+    "outer": 2.0,
+    "note": "sin moneda, foto desde el suelo con la banda en perspectiva; neumático muy gastado, casi en el testigo; medido con pie de rey: 2 mm en las 3 zonas"
+  },
+  {
     "file": "IMG_1417.jpeg",
     "inner": 5.0,
     "center": 5.0,
     "outer": 5.0,
     "note": "moneda de 1 euro en el surco - profundidad real medida con profundimetro: 5.0 mm en las 3 zonas"
+  },
+  {
+    "file": "IMG_6616.jpg",
+    "inner": 6.0,
+    "center": 6.0,
+    "outer": 6.0,
+    "note": "sin moneda, foto desde el suelo con la banda en perspectiva; surcos profundos; medido con pie de rey: 6 mm en las 3 zonas"
+  },
+  {
+    "file": "profunditat1.jpeg",
+    "inner": 5.0,
+    "center": 5.0,
+    "outer": 5.0,
+    "note": "sin moneda - mismo neumatico, profundidad real medida con profundimetro: 5.0 mm en las 3 zonas"
   },
   {
     "file": "IMG_1418.jpeg",
@@ -19,12 +40,5 @@
     "center": 5.0,
     "outer": 5.0,
     "note": "moneda de 1 euro en el surco - profundidad real medida con profundimetro: 5.0 mm en las 3 zonas"
-  },
-  {
-    "file": "profunditat1.jpeg",
-    "inner": 5.0,
-    "center": 5.0,
-    "outer": 5.0,
-    "note": "sin moneda - mismo neumatico, profundidad real medida con profundimetro: 5.0 mm en las 3 zonas"
   }
 ]

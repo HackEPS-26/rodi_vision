@@ -27,6 +27,20 @@ class TerminalTimeout(Exception):
     pass
 
 
+# «Volver a medir / leer / analizar»: durante un rato no se usan las respuestas guardadas, para que
+# la consulta se repita de verdad (si no, devolvería al instante la misma respuesta, p. ej. «no se ve»).
+_fresh_until = 0.0
+
+
+def bypass_cache(seconds: float) -> None:
+    global _fresh_until
+    _fresh_until = max(_fresh_until, time.time() + seconds)
+
+
+def use_cache() -> bool:
+    return time.time() >= _fresh_until
+
+
 def enabled() -> bool:
     return os.environ.get("RODI_IA_TERMINAL", "0") == "1" or os.environ.get("RODI_VIDEO_IA") == "terminal"
 
@@ -62,13 +76,15 @@ def ask(prompt: str, images: list, schema: dict, kind: str = "consulta", wait: f
     key = hashlib.sha1(b"".join(imgs) + prompt.encode() + json.dumps(schema, sort_keys=True).encode()).hexdigest()
     CACHE.mkdir(parents=True, exist_ok=True)
     cached = CACHE / f"{key}.json"
-    if cached.exists():
+    if cached.exists() and use_cache():
         return json.loads(cached.read_text())
     # Nombre fijo por contenido: si varias lecturas piden lo mismo a la vez (p. ej. las 2-3 lecturas
     # que se votan), comparten el mismo trabajo en vez de crear varios.
     job = QUEUE / f"{kind}_{key[:12]}"
     job.mkdir(parents=True, exist_ok=True)
     (job / "CADUCADO").unlink(missing_ok=True)
+    if not (job / "PENDIENTE").exists():
+        (job / "respuesta.json").unlink(missing_ok=True)  # respuesta antigua de este mismo trabajo
     names = []
     for n, img in enumerate(imgs, 1):
         (job / f"image_{n}.jpg").write_bytes(img)
